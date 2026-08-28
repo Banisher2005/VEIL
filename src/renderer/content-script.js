@@ -1,7 +1,6 @@
 (function () {
   "use strict";
 
-  // Main process injects the user's preferred glance trigger before dom-ready
   const TRIGGER = window.__VEIL_GLANCE_TRIGGER__ || "alt";
 
   const MODIFIER_CHECK = {
@@ -12,7 +11,6 @@
 
   const isTrigger = MODIFIER_CHECK[TRIGGER] || MODIFIER_CHECK.alt;
 
-  /** Walk the composed path to find the nearest anchor */
   function nearestAnchor(e) {
     return e.composedPath().find(
       (el) => el instanceof HTMLAnchorElement && el.href
@@ -28,7 +26,7 @@
     );
   }
 
-  // Alt/Ctrl/Shift + Click → open Glance overlay
+  // Alt/Ctrl/Shift + Click → Glance
   document.addEventListener("click", (e) => {
     if (!isTrigger(e)) return;
     const link = nearestAnchor(e);
@@ -42,11 +40,10 @@
     }
   }, { capture: true });
 
-  // Ctrl/Cmd + Click → open in new tab
+  // Ctrl/Cmd + Click → New tab (only if trigger isn't ctrl)
   document.addEventListener("click", (e) => {
     const isMeta = e.metaKey || e.ctrlKey;
     if (!isMeta || e.altKey || e.shiftKey) return;
-    // Don't double-fire when the glance trigger is ctrl
     if (TRIGGER === "ctrl") return;
 
     const link = nearestAnchor(e);

@@ -1,26 +1,27 @@
-// ── DOM refs ──────────────────────────────────────────────────────────────────
+// ── DOM References ────────────────────────────────────────────────────────────
 const workspaceSwitcherEl = document.getElementById("workspace-switcher");
 const tabListEl           = document.getElementById("tab-list");
 const sidebarEl           = document.getElementById("sidebar");
 const adblockCountEl      = document.getElementById("adblock-count");
+const emptyStateEl        = document.getElementById("empty-state");
 
 const omniboxOverlay     = document.getElementById("omnibox-overlay");
 const omniboxInput       = document.getElementById("omnibox-input");
 const omniboxBackdrop    = document.getElementById("omnibox-backdrop");
 const omniboxSuggestions = document.getElementById("omnibox-suggestions");
 
-const glanceChrome    = document.getElementById("glance-chrome");
-const glanceBackdrop  = document.getElementById("glance-backdrop");
-const glanceTitle     = document.getElementById("glance-title");
+const glanceChrome     = document.getElementById("glance-chrome");
+const glanceBackdrop   = document.getElementById("glance-backdrop");
+const glanceTitle      = document.getElementById("glance-title");
 const glancePromoteBtn = document.getElementById("glance-promote");
-const glanceCloseBtn  = document.getElementById("glance-close");
+const glanceCloseBtn   = document.getElementById("glance-close");
 
 const settingsModal    = document.getElementById("settings-modal");
 const settingsBackdrop = document.getElementById("settings-backdrop");
 const settingsCloseBtn = document.getElementById("settings-close");
 const settingsResetBtn = document.getElementById("settings-reset");
 
-// ── State ─────────────────────────────────────────────────────────────────────
+// ── State Variables ───────────────────────────────────────────────────────────
 let lastState          = null;
 let suggestionIndex    = -1;
 let currentSuggestions = [];
@@ -35,9 +36,18 @@ function render(state) {
   workspaceSwitcherEl.innerHTML = "";
   for (const ws of state.workspaces) {
     const pill = document.createElement("div");
-    pill.className = "workspace-pill" + (ws.id === state.activeWorkspaceId ? " active" : "");
-    pill.textContent = ws.name;
-    if (ws.id === state.activeWorkspaceId) pill.style.background = ws.color;
+    const isActive = ws.id === state.activeWorkspaceId;
+    pill.className = "workspace-pill" + (isActive ? " active" : "");
+
+    const dot = document.createElement("span");
+    dot.className = "workspace-dot";
+    dot.style.background = ws.color || "#a78bfa";
+    pill.appendChild(dot);
+
+    const name = document.createElement("span");
+    name.textContent = ws.name;
+    pill.appendChild(name);
+
     pill.addEventListener("click", () => window.veil.switchWorkspace(ws.id));
     workspaceSwitcherEl.appendChild(pill);
   }
@@ -49,28 +59,37 @@ function render(state) {
     const paneIdx = state.panes.indexOf(tab.id);
     const row = document.createElement("div");
     row.className = "tab-row" +
-      (tab.live   ? " live"          : "") +
-      (paneIdx !== -1 ? " in-pane"   : "") +
+      (tab.live   ? " live"        : "") +
+      (paneIdx !== -1 ? " in-pane" : "") +
       (paneIdx === state.focusedPane ? " focused-pane" : "");
 
-    // Favicon dot
-    const dot = document.createElement("div");
-    dot.className = "tab-favicon";
-    if (tab.favicon) {
-      dot.style.backgroundImage = `url(${tab.favicon})`;
-      dot.style.backgroundSize  = "cover";
-      dot.style.backgroundColor = "transparent";
+    // Favicon or Spinner
+    if (tab.loading) {
+      const spinner = document.createElement("div");
+      spinner.className = "tab-spinner";
+      row.appendChild(spinner);
+    } else if (tab.favicon) {
+      const fav = document.createElement("div");
+      fav.className = "tab-favicon";
+      fav.style.backgroundImage = `url(${tab.favicon})`;
+      row.appendChild(fav);
+    } else {
+      const fallback = document.createElement("div");
+      fallback.className = "tab-favicon-fallback";
+      fallback.textContent = (tab.title || "T").charAt(0).toUpperCase();
+      row.appendChild(fallback);
     }
-    row.appendChild(dot);
 
+    // Title
     const titleEl = document.createElement("div");
     titleEl.className   = "tab-title";
     titleEl.textContent = tab.title || tab.url;
     row.appendChild(titleEl);
 
+    // Close button
     const closeEl = document.createElement("div");
     closeEl.className   = "tab-close";
-    closeEl.textContent = "\u2715";
+    closeEl.innerHTML   = "✕";
     closeEl.addEventListener("click", (e) => {
       e.stopPropagation();
       window.veil.closeTab(tab.id);
@@ -82,7 +101,6 @@ function render(state) {
   }
 
   adblockCountEl.textContent = `${state.adblock.blocked} blocked`;
-  const emptyStateEl = document.getElementById("empty-state");
   if (emptyStateEl) emptyStateEl.style.display = tabs.length ? "none" : "flex";
 
   // Glance chrome
@@ -96,7 +114,7 @@ function render(state) {
 
 window.veil.onState(render);
 
-// ── Omnibox with history suggestions ─────────────────────────────────────────
+// ── Omnibox & Search Suggestions ──────────────────────────────────────────────
 
 function openOmnibox() {
   omniboxOverlay.classList.remove("hidden");
@@ -106,7 +124,7 @@ function openOmnibox() {
   currentSuggestions = [];
   omniboxInput.focus();
   window.veil.openOmnibox();
-  _loadSuggestions(""); // pre-load recent
+  _loadSuggestions("");
 }
 
 function closeOmnibox() {
@@ -128,6 +146,9 @@ function _renderSuggestions() {
     const div = document.createElement("div");
     div.className = "suggestion" + (i === suggestionIndex ? " selected" : "");
 
+    const info = document.createElement("div");
+    info.className = "suggestion-info";
+
     const titleEl = document.createElement("div");
     titleEl.className   = "suggestion-title";
     titleEl.textContent = item.title || item.url;
@@ -136,8 +157,16 @@ function _renderSuggestions() {
     urlEl.className   = "suggestion-url";
     urlEl.textContent = item.url;
 
-    div.appendChild(titleEl);
-    div.appendChild(urlEl);
+    info.appendChild(titleEl);
+    info.appendChild(urlEl);
+    div.appendChild(info);
+
+    if (item.visitCount) {
+      const meta = document.createElement("div");
+      meta.className = "suggestion-meta";
+      meta.textContent = `${item.visitCount} visits`;
+      div.appendChild(meta);
+    }
 
     div.addEventListener("click", () => {
       window.veil.navigate(item.url);
@@ -178,13 +207,13 @@ omniboxInput.addEventListener("keydown", (e) => {
   }
 });
 
-// ── Glance ────────────────────────────────────────────────────────────────────
+// ── Glance Overlay Controls ───────────────────────────────────────────────────
 
-glanceBackdrop.addEventListener("click",  () => window.veil.closeGlance());
-glanceCloseBtn.addEventListener("click",  () => window.veil.closeGlance());
-glancePromoteBtn.addEventListener("click",() => window.veil.promoteGlance());
+glanceBackdrop.addEventListener("click",   () => window.veil.closeGlance());
+glanceCloseBtn.addEventListener("click",   () => window.veil.closeGlance());
+glancePromoteBtn.addEventListener("click", () => window.veil.promoteGlance());
 
-// ── Sidebar buttons ───────────────────────────────────────────────────────────
+// ── Sidebar Action Buttons ───────────────────────────────────────────────────
 
 document.getElementById("new-tab-btn").addEventListener("click", () => window.veil.newTab());
 document.getElementById("new-workspace-btn").addEventListener("click", () => {
@@ -192,7 +221,7 @@ document.getElementById("new-workspace-btn").addEventListener("click", () => {
   if (name) window.veil.newWorkspace(name);
 });
 
-// ── Settings modal ────────────────────────────────────────────────────────────
+// ── Settings Modal & Events ───────────────────────────────────────────────────
 
 document.getElementById("settings-btn").addEventListener("click", openSettings);
 settingsCloseBtn.addEventListener("click",  closeSettings);
@@ -213,26 +242,26 @@ function closeSettings() {
 
 async function _populateSettings() {
   const s = await window.veil.getSettings();
-  document.getElementById("setting-accent-color").value     = s.accentColor;
-  document.getElementById("setting-sidebar-width").value    = s.sidebarWidth;
-  document.getElementById("setting-adblock").checked        = s.adBlockEnabled;
-  document.getElementById("setting-redirect").checked       = s.redirectPreventionEnabled;
-  document.getElementById("setting-strip-tracking").checked = s.stripTrackingParams;
-  document.getElementById("setting-glance-trigger").value   = s.glanceTrigger;
-  document.getElementById("setting-max-webviews").value     = s.maxActiveWebviews;
-  document.getElementById("setting-hibernate").value        = s.hibernateAfterMinutes;
+  if (!s) return;
+  document.getElementById("setting-accent-color").value     = s.accentColor || "#a78bfa";
+  document.getElementById("setting-sidebar-width").value    = s.sidebarWidth || 220;
+  document.getElementById("setting-adblock").checked        = s.adBlockEnabled !== false;
+  document.getElementById("setting-redirect").checked       = s.redirectPreventionEnabled !== false;
+  document.getElementById("setting-strip-tracking").checked = s.stripTrackingParams !== false;
+  document.getElementById("setting-glance-trigger").value   = s.glanceTrigger || "alt";
+  document.getElementById("setting-max-webviews").value     = s.maxActiveWebviews || 5;
+  document.getElementById("setting-hibernate").value        = s.hibernateAfterMinutes || 10;
 }
 
-// Auto-save on change for every input/select inside the settings panel
 [
-  { id: "setting-accent-color",    key: "accentColor",              type: "value"   },
-  { id: "setting-sidebar-width",   key: "sidebarWidth",             type: "number"  },
-  { id: "setting-adblock",         key: "adBlockEnabled",           type: "checked" },
-  { id: "setting-redirect",        key: "redirectPreventionEnabled", type: "checked" },
-  { id: "setting-strip-tracking",  key: "stripTrackingParams",      type: "checked" },
-  { id: "setting-glance-trigger",  key: "glanceTrigger",            type: "value"   },
-  { id: "setting-max-webviews",    key: "maxActiveWebviews",        type: "number"  },
-  { id: "setting-hibernate",       key: "hibernateAfterMinutes",    type: "number"  },
+  { id: "setting-accent-color",    key: "accentColor",               type: "value"   },
+  { id: "setting-sidebar-width",   key: "sidebarWidth",              type: "number"  },
+  { id: "setting-adblock",         key: "adBlockEnabled",            type: "checked" },
+  { id: "setting-redirect",        key: "redirectPreventionEnabled",  type: "checked" },
+  { id: "setting-strip-tracking",  key: "stripTrackingParams",       type: "checked" },
+  { id: "setting-glance-trigger",  key: "glanceTrigger",             type: "value"   },
+  { id: "setting-max-webviews",    key: "maxActiveWebviews",         type: "number"  },
+  { id: "setting-hibernate",       key: "hibernateAfterMinutes",     type: "number"  },
 ].forEach(({ id, key, type }) => {
   const el = document.getElementById(id);
   if (!el) return;
@@ -245,7 +274,7 @@ async function _populateSettings() {
   });
 });
 
-// ── Global keyboard shortcuts ─────────────────────────────────────────────────
+// ── Global Keyboard Shortcuts ─────────────────────────────────────────────────
 
 document.addEventListener("keydown", (e) => {
   if (e.key === "Escape") {

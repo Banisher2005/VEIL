@@ -9,23 +9,12 @@ const { History }                               = require("./history");
 
 const NEW_TAB_URL    = "file://" + path.join(__dirname, "..", "renderer", "newtab.html");
 const CONTENT_SCRIPT = path.join(__dirname, "..", "renderer", "content-script.js");
+const BV_PRELOAD     = path.join(__dirname, "..", "preload", "browserViewPreload.js");
 const SIDEBAR_WIDTH  = 220;
 const GLANCE_MARGIN  = { top: 56, side: 90, bottom: 56 };
 
 function uid() { return crypto.randomUUID(); }
 
-/**
- * VeilCore owns all browser state: workspaces, tabs, live BrowserViews, and
- * the Glance overlay.
- *
- * Key additions over the original MVP:
- *   • Accepts a `snapshot` (from Store.load()) and restores workspaces/tabs.
- *   • Accepts a `settings` instance (Settings class) and respects its flags.
- *   • Tracks navigation history via the History class.
- *   • Handles veil:open-glance-url (Alt+Click from content script).
- *   • Handles veil:new-tab-with-url (Ctrl+Click from content script).
- *   • Injects content-script.js into every BrowserView on dom-ready.
- */
 class VeilCore {
   constructor(win, adblockStats, onStateChange, snapshot = null, settings = null) {
     this.win           = win;
@@ -34,28 +23,24 @@ class VeilCore {
     this.settings      = settings;
     this.history       = new History(app.getPath("userData"));
 
-    // ── Bootstrap state ──────────────────────────────────────────────────────
     if (snapshot && Array.isArray(snapshot.workspaces) && snapshot.workspaces.length) {
       this._restoreFromSnapshot(snapshot);
     } else {
       this._initFresh();
     }
 
-    this.liveViews    = new Map(); // tabId → BrowserView
-    this.focusedPane  = 0;
+    this.liveViews     = new Map(); // tabId → BrowserView
+    this.focusedPane   = 0;
     this.chromeVisible = true;
     this.overlayActive = false;
     this.glance        = null; // { id, url, title, view }
 
-    // Populate the first visible panes
     if (snapshot && Array.isArray(snapshot.workspaces) && snapshot.workspaces.length) {
       this._rebuildActivePanes();
     } else {
       this.newTab(this.activeWorkspaceId);
     }
   }
-
-  // ── Snapshot restore ────────────────────────────────────────────────────────
 
   _restoreFromSnapshot(snap) {
     this.workspaces        = snap.workspaces;
@@ -69,7 +54,6 @@ class VeilCore {
       this.tabOrder.set(ws.id, []);
       this.panes.set(ws.id, [null, null]);
       for (const t of wsTabs) {
-        // Skip new-tab placeholder URLs — they don't need restoring
         if (t.url === NEW_TAB_URL || !t.url) continue;
         this.tabs.set(t.id, {
           id:          t.id,
@@ -77,13 +61,13 @@ class VeilCore {
           url:         t.url,
           title:       t.title || t.url,
           favicon:     t.favicon || null,
+          loading:     false,
         });
         this.tabOrder.get(ws.id).push(t.id);
       }
-      // Always ensure at least one tab per workspace
       if (!this.tabOrder.get(ws.id).length) {
         const fresh = uid();
-        this.tabs.set(fresh, { id: fresh, workspaceId: ws.id, url: NEW_TAB_URL, title: "New Tab", favicon: null });
+        this.tabs.set(fresh, { id: fresh, workspaceId: ws.id, url: NEW_TAB_URL, title: "New Tab", favicon: null, loading: false });
         this.tabOrder.get(ws.id).push(fresh);
       }
     }
@@ -91,14 +75,12 @@ class VeilCore {
 
   _initFresh() {
     const wsId = uid();
-    this.workspaces        = [{ id: wsId, name: "Main", color: "#6ea8fe" }];
+    this.workspaces        = [{ id: wsId, name: "Main", color: "#a78bfa" }];
     this.activeWorkspaceId = wsId;
     this.tabs              = new Map();
     this.tabOrder          = new Map([[wsId, []]]);
     this.panes             = new Map([[wsId, [null, null]]]);
   }
-
-  // ── Workspaces ───────────────────────────────────────────────────────────────
 
   newWorkspace(name) {
     const ws = { id: uid(), name: name || "New Workspace", color: randomAccent() };
@@ -119,14 +101,13 @@ class VeilCore {
     this._emit();
   }
 
-  // ── Tabs ─────────────────────────────────────────────────────────────────────
-
   newTab(workspaceId = this.activeWorkspaceId, url = NEW_TAB_URL) {
     const tabId = uid();
     this.tabs.set(tabId, {
       id: tabId, workspaceId, url,
       title:   url === NEW_TAB_URL ? "New Tab" : url,
       favicon: null,
+      loading: false,
     });
     this.tabOrder.get(workspaceId).push(tabId);
 
@@ -137,7 +118,6 @@ class VeilCore {
     return tabId;
   }
 
-  /** Open a URL directly in the focused pane as a brand-new tab */
   newTabWithUrl(url) {
     const tabId = this.newTab(this.activeWorkspaceId, url);
     this._assignToPane(this.focusedPane, tabId);
@@ -193,15 +173,13 @@ class VeilCore {
     view.webContents.loadURL(cleaned);
   }
 
-  // ── Splitting ────────────────────────────────────────────────────────────────
-
   toggleSplit() {
-    const panes         = this.panes.get(this.activeWorkspaceId);
+    const panes          = this.panes.get(this.activeWorkspaceId);
     const currentlySplit = panes[1] !== null;
 
     if (currentlySplit) {
-      const keepIdx  = this.focusedPane;
-      const dropIdx  = keepIdx === 0 ? 1 : 0;
+      const keepIdx   = this.focusedPane;
+      const dropIdx   = keepIdx === 0 ? 1 : 0;
       const dropTabId = panes[dropIdx];
       if (dropTabId && this.liveViews.has(dropTabId)) {
         this._destroyView(this.liveViews.get(dropTabId));
@@ -210,9 +188,9 @@ class VeilCore {
       panes[dropIdx] = null;
       this.focusedPane = 0;
     } else {
-      const order      = this.tabOrder.get(this.activeWorkspaceId);
-      const currentId  = panes[0];
-      const next       = order.find((tid) => tid !== currentId && !this._isLive(tid));
+      const order       = this.tabOrder.get(this.activeWorkspaceId);
+      const currentId   = panes[0];
+      const next        = order.find((tid) => tid !== currentId && !this._isLive(tid));
       const tabForPane1 = next || this.newTab(this.activeWorkspaceId, NEW_TAB_URL);
       this._assignToPane(1, tabForPane1);
       this.focusedPane = 1;
@@ -228,13 +206,15 @@ class VeilCore {
     this._emit();
   }
 
-  // ── Glance ───────────────────────────────────────────────────────────────────
-
   openGlance(url) {
     if (this.glance) this.closeGlance();
 
     const view = new BrowserView({
-      webPreferences: { contextIsolation: true, sandbox: true },
+      webPreferences: {
+        contextIsolation: true,
+        sandbox: true,
+        preload: BV_PRELOAD,
+      },
     });
     this._wireGuards(view.webContents);
     this._injectContentScript(view.webContents);
@@ -249,7 +229,6 @@ class VeilCore {
     this._emit();
   }
 
-  /** Called by IPC when a content-script sends veil:open-glance-url */
   openGlanceFromUrl(url) {
     this.openGlance(url);
   }
@@ -265,10 +244,10 @@ class VeilCore {
   promoteGlance() {
     if (!this.glance) return;
     const { url, view } = this.glance;
-    this.glance = null; // detach without destroying — we're reusing the view
+    this.glance = null;
 
     const tabId = uid();
-    this.tabs.set(tabId, { id: tabId, workspaceId: this.activeWorkspaceId, url, title: url, favicon: null });
+    this.tabs.set(tabId, { id: tabId, workspaceId: this.activeWorkspaceId, url, title: url, favicon: null, loading: false });
     this.tabOrder.get(this.activeWorkspaceId).push(tabId);
 
     const existing = this.panes.get(this.activeWorkspaceId)[this.focusedPane];
@@ -283,23 +262,16 @@ class VeilCore {
     this._emit();
   }
 
-  // ── Chrome / Overlay ─────────────────────────────────────────────────────────
-
   toggleChrome() {
     this.chromeVisible = !this.chromeVisible;
     this._relayout();
     this._emit();
   }
 
-  // The omnibox is drawn by the renderer shell, but BrowserViews always paint
-  // above the shell's own DOM — while the omnibox is open we temporarily zero
-  // every BrowserView's bounds so the shell regains pointer/keyboard focus.
   setOverlayActive(active) {
     this.overlayActive = active;
     this._relayout();
   }
-
-  // ── Internals ─────────────────────────────────────────────────────────────────
 
   _assignToPane(paneIndex, tabId) {
     const tab = this.tabs.get(tabId);
@@ -315,11 +287,25 @@ class VeilCore {
 
     let view = this.liveViews.get(tabId);
     if (!view) {
-      view = new BrowserView({ webPreferences: { contextIsolation: true, sandbox: true } });
+      view = new BrowserView({
+        webPreferences: {
+          contextIsolation: true,
+          sandbox: true,
+          preload: BV_PRELOAD,
+        },
+      });
       this._wireGuards(view.webContents);
       this._injectContentScript(view.webContents);
       view.webContents.loadURL(tab.url);
 
+      view.webContents.on("did-start-loading", () => {
+        tab.loading = true;
+        this._emit();
+      });
+      view.webContents.on("did-stop-loading", () => {
+        tab.loading = false;
+        this._emit();
+      });
       view.webContents.on("page-title-updated", (_e, title) => {
         tab.title = title;
         this._emit();
@@ -330,7 +316,6 @@ class VeilCore {
       });
       view.webContents.on("did-navigate", (_e, url) => {
         tab.url = url;
-        // Record in history every time a navigation completes
         this.history.add(url, tab.title);
         this._emit();
       });
@@ -362,11 +347,6 @@ class VeilCore {
     attachPopupGuard(webContents, (url) => this.openGlance(url));
   }
 
-  /**
-   * Injects content-script.js into the page after the DOM is ready.
-   * The script relies on window.__VEIL_GLANCE_TRIGGER__ being set first,
-   * so we inject that global immediately before the script runs.
-   */
   _injectContentScript(webContents) {
     let scriptSrc = "";
     try {
@@ -420,8 +400,6 @@ class VeilCore {
   _relayout() {
     const [winWidth, winHeight] = this.win.getContentSize();
 
-    // While the omnibox overlay is open we zero all BrowserViews so the
-    // shell DOM can receive pointer/keyboard events without interference.
     if (this.overlayActive) {
       for (const view of this.liveViews.values()) {
         view.setBounds({ x: 0, y: 0, width: 0, height: 0 });
@@ -470,7 +448,14 @@ class VeilCore {
     for (const [wsId, order] of this.tabOrder.entries()) {
       workspaceTabs[wsId] = order.map((tid) => {
         const t = this.tabs.get(tid);
-        return { id: t.id, title: t.title, url: t.url, favicon: t.favicon, live: this.liveViews.has(tid) };
+        return {
+          id: t.id,
+          title: t.title,
+          url: t.url,
+          favicon: t.favicon,
+          loading: !!t.loading,
+          live: this.liveViews.has(tid)
+        };
       });
     }
 
@@ -489,8 +474,6 @@ class VeilCore {
   }
 }
 
-// ── Helpers ───────────────────────────────────────────────────────────────────
-
 function normalizeUrl(input) {
   const trimmed = input.trim();
   if (/^[a-z]+:\/\//i.test(trimmed)) return trimmed;
@@ -501,7 +484,7 @@ function normalizeUrl(input) {
 }
 
 function randomAccent() {
-  const palette = ["#6ea8fe", "#f4a261", "#9d8cff", "#5fd3a3", "#ff8fa3"];
+  const palette = ["#a78bfa", "#f4a261", "#818cf8", "#34d399", "#f472b6"];
   return palette[Math.floor(Math.random() * palette.length)];
 }
 
