@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html>
+<html lang="en">
 <head>
   <meta charset="utf-8" />
   <title>VEIL</title>
@@ -9,34 +9,41 @@
   <div id="shell">
     <aside id="sidebar">
       <div id="workspace-switcher"></div>
-      <button id="new-workspace-btn" title="New workspace (name prompt)">+ Workspace</button>
+      <button id="new-workspace-btn" title="New workspace">+ Workspace</button>
 
       <div id="tab-list"></div>
       <button id="new-tab-btn" title="Ctrl/Cmd+T">+ New Tab</button>
 
       <div id="statusbar">
         <span id="adblock-count">0 blocked</span>
-        <span id="drag-region"></span>
+        <button id="settings-btn" title="Settings">⚙</button>
       </div>
     </aside>
 
-    <!-- Content region is intentionally empty: real page content is drawn
-         natively by Electron BrowserViews positioned on top of this window,
-         not by DOM elements. This div just reserves/visualises the space
-         before a pane has any live content. -->
+    <!-- Content region: real page content lives in native BrowserViews
+         positioned on top; this div just visualises the empty pane area. -->
     <main id="content-region">
       <div id="empty-state">Press <kbd>Ctrl/Cmd</kbd>+<kbd>T</kbd> for a new tab</div>
     </main>
   </div>
 
+  <!-- ── Omnibox ─────────────────────────────────────────────────────────── -->
   <div id="omnibox-overlay" class="hidden">
     <div id="omnibox-backdrop"></div>
     <div id="omnibox-box">
-      <input id="omnibox-input" type="text" placeholder="Search or enter an address" autocomplete="off" />
-      <div id="omnibox-hint">Enter to go · Esc to cancel</div>
+      <input
+        id="omnibox-input"
+        type="text"
+        placeholder="Search or enter an address"
+        autocomplete="off"
+        spellcheck="false"
+      />
+      <div id="omnibox-suggestions"></div>
+      <div id="omnibox-hint">Enter to go · Esc to cancel · ↑↓ to navigate</div>
     </div>
   </div>
 
+  <!-- ── Glance chrome ───────────────────────────────────────────────────── -->
   <div id="glance-chrome" class="hidden">
     <div id="glance-backdrop"></div>
     <div id="glance-toolbar">
@@ -44,6 +51,60 @@
       <div id="glance-actions">
         <button id="glance-promote">Open as tab</button>
         <button id="glance-close">Close</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ── Settings modal ─────────────────────────────────────────────────── -->
+  <div id="settings-modal" class="hidden">
+    <div id="settings-backdrop"></div>
+    <div id="settings-panel">
+      <div id="settings-header">
+        <h2>Settings</h2>
+        <button id="settings-close">✕</button>
+      </div>
+      <div id="settings-body">
+        <section>
+          <h3>Appearance</h3>
+          <label for="setting-accent-color">Accent Color</label>
+          <input type="color" id="setting-accent-color" />
+          <label for="setting-sidebar-width">Sidebar Width</label>
+          <input type="range" id="setting-sidebar-width" min="180" max="320" />
+        </section>
+
+        <section>
+          <h3>Behavior</h3>
+          <label class="checkbox">
+            <input type="checkbox" id="setting-adblock" />
+            Enable Ad Blocker
+          </label>
+          <label class="checkbox">
+            <input type="checkbox" id="setting-redirect" />
+            Enable Redirect Prevention
+          </label>
+          <label class="checkbox">
+            <input type="checkbox" id="setting-strip-tracking" />
+            Strip Tracking Parameters
+          </label>
+          <label for="setting-glance-trigger">Glance Trigger</label>
+          <select id="setting-glance-trigger">
+            <option value="alt">Alt + Click</option>
+            <option value="ctrl">Ctrl + Click</option>
+            <option value="shift">Shift + Click</option>
+          </select>
+        </section>
+
+        <section>
+          <h3>Performance</h3>
+          <label for="setting-max-webviews">Max Active WebViews</label>
+          <input type="number" id="setting-max-webviews" min="2" max="20" />
+          <label for="setting-hibernate">Hibernate After (minutes)</label>
+          <input type="number" id="setting-hibernate" min="1" max="60" />
+        </section>
+
+        <div id="settings-actions">
+          <button id="settings-reset">Reset to Defaults</button>
+        </div>
       </div>
     </div>
   </div>
