@@ -11,6 +11,7 @@ const NEW_TAB_URL    = "file://" + path.join(__dirname, "..", "renderer", "newta
 const CONTENT_SCRIPT = path.join(__dirname, "..", "renderer", "content-script.js");
 const BV_PRELOAD     = path.join(__dirname, "..", "preload", "browserViewPreload.js");
 const SIDEBAR_WIDTH  = 220;
+const TITLEBAR_HEIGHT = 38; // matches #titlebar in CSS
 const GLANCE_MARGIN  = { top: 56, side: 90, bottom: 56 };
 
 function uid() { return crypto.randomUUID(); }
@@ -34,6 +35,7 @@ class VeilCore {
     this.chromeVisible = true;
     this.overlayActive = false;
     this.glance        = null; // { id, url, title, view }
+    this.findActive    = false;
 
     if (snapshot && Array.isArray(snapshot.workspaces) && snapshot.workspaces.length) {
       this._rebuildActivePanes();
@@ -62,12 +64,15 @@ class VeilCore {
           title:       t.title || t.url,
           favicon:     t.favicon || null,
           loading:     false,
+          zoom:        1.0,
+          canGoBack:   false,
+          canGoForward: false,
         });
         this.tabOrder.get(ws.id).push(t.id);
       }
       if (!this.tabOrder.get(ws.id).length) {
         const fresh = uid();
-        this.tabs.set(fresh, { id: fresh, workspaceId: ws.id, url: NEW_TAB_URL, title: "New Tab", favicon: null, loading: false });
+        this.tabs.set(fresh, { id: fresh, workspaceId: ws.id, url: NEW_TAB_URL, title: "New Tab", favicon: null, loading: false, zoom: 1.0, canGoBack: false, canGoForward: false });
         this.tabOrder.get(ws.id).push(fresh);
       }
     }
@@ -105,9 +110,12 @@ class VeilCore {
     const tabId = uid();
     this.tabs.set(tabId, {
       id: tabId, workspaceId, url,
-      title:   url === NEW_TAB_URL ? "New Tab" : url,
-      favicon: null,
-      loading: false,
+      title:        url === NEW_TAB_URL ? "New Tab" : url,
+      favicon:      null,
+      loading:      false,
+      zoom:         1.0,
+      canGoBack:    false,
+      canGoForward: false,
     });
     this.tabOrder.get(workspaceId).push(tabId);
 
@@ -171,6 +179,64 @@ class VeilCore {
     const cleaned = shouldStrip ? stripTrackingParams(normalizeUrl(url)) : normalizeUrl(url);
     tab.url = cleaned;
     view.webContents.loadURL(cleaned);
+  }
+
+  goBack() {
+    const view = this._focusedView();
+    if (view && view.webContents.navigationHistory.canGoBack()) view.webContents.navigationHistory.goBack();
+  }
+
+  goForward() {
+    const view = this._focusedView();
+    if (view && view.webContents.navigationHistory.canGoForward()) view.webContents.navigationHistory.goForward();
+  }
+
+  reload() {
+    const view = this._focusedView();
+    if (view) view.webContents.reload();
+  }
+
+  findInPage(text, forward = true) {
+    const view = this._focusedView();
+    if (!view) return;
+    this.findActive = true;
+    if (text) {
+      view.webContents.findInPage(text, { forward, findNext: false });
+    } else {
+      view.webContents.stopFindInPage("clearSelection");
+      this.findActive = false;
+    }
+  }
+
+  findInPageNext(text, forward = true) {
+    const view = this._focusedView();
+    if (!view || !text) return;
+    view.webContents.findInPage(text, { forward, findNext: true });
+  }
+
+  stopFind() {
+    const view = this._focusedView();
+    if (view) view.webContents.stopFindInPage("clearSelection");
+    this.findActive = false;
+  }
+
+  setZoom(factor) {
+    const tabId = this.panes.get(this.activeWorkspaceId)[this.focusedPane];
+    if (!tabId) return;
+    const tab  = this.tabs.get(tabId);
+    const view = this.liveViews.get(tabId);
+    if (!tab || !view) return;
+
+    const clamped = Math.max(0.25, Math.min(5.0, factor));
+    tab.zoom = clamped;
+    view.webContents.setZoomFactor(clamped);
+    this._emit();
+  }
+
+  getZoom() {
+    const tabId = this.panes.get(this.activeWorkspaceId)[this.focusedPane];
+    if (!tabId) return 1.0;
+    return (this.tabs.get(tabId) || {}).zoom || 1.0;
   }
 
   toggleSplit() {
@@ -247,7 +313,7 @@ class VeilCore {
     this.glance = null;
 
     const tabId = uid();
-    this.tabs.set(tabId, { id: tabId, workspaceId: this.activeWorkspaceId, url, title: url, favicon: null, loading: false });
+    this.tabs.set(tabId, { id: tabId, workspaceId: this.activeWorkspaceId, url, title: url, favicon: null, loading: false, zoom: 1.0, canGoBack: false, canGoForward: false });
     this.tabOrder.get(this.activeWorkspaceId).push(tabId);
 
     const existing = this.panes.get(this.activeWorkspaceId)[this.focusedPane];
@@ -271,6 +337,11 @@ class VeilCore {
   setOverlayActive(active) {
     this.overlayActive = active;
     this._relayout();
+  }
+
+  _focusedView() {
+    const tabId = this.panes.get(this.activeWorkspaceId)[this.focusedPane];
+    return tabId ? this.liveViews.get(tabId) : null;
   }
 
   _assignToPane(paneIndex, tabId) {
@@ -297,6 +368,9 @@ class VeilCore {
       this._wireGuards(view.webContents);
       this._injectContentScript(view.webContents);
       view.webContents.loadURL(tab.url);
+      if (tab.zoom && tab.zoom !== 1.0) {
+        view.webContents.setZoomFactor(tab.zoom);
+      }
 
       view.webContents.on("did-start-loading", () => {
         tab.loading = true;
@@ -315,9 +389,26 @@ class VeilCore {
         this._emit();
       });
       view.webContents.on("did-navigate", (_e, url) => {
-        tab.url = url;
+        tab.url          = url;
+        tab.canGoBack    = view.webContents.navigationHistory.canGoBack();
+        tab.canGoForward = view.webContents.navigationHistory.canGoForward();
         this.history.add(url, tab.title);
         this._emit();
+      });
+      view.webContents.on("did-navigate-in-page", (_e, url) => {
+        tab.url          = url;
+        tab.canGoBack    = view.webContents.navigationHistory.canGoBack();
+        tab.canGoForward = view.webContents.navigationHistory.canGoForward();
+        this._emit();
+      });
+      view.webContents.on("found-in-page", (_e, result) => {
+        // Forward find results to renderer
+        if (this.win && !this.win.isDestroyed()) {
+          this.win.webContents.send("veil:find-result", {
+            activeMatchOrdinal: result.activeMatchOrdinal,
+            matches:            result.matches,
+          });
+        }
       });
       view.webContents.on("focus", () => {
         const panes = this.panes.get(this.activeWorkspaceId);
@@ -408,9 +499,12 @@ class VeilCore {
       return;
     }
 
+    const titlebarH    = this.chromeVisible ? TITLEBAR_HEIGHT : 0;
     const sidebar      = this.chromeVisible ? SIDEBAR_WIDTH : 0;
     const contentX     = sidebar;
+    const contentY     = 0; // BrowserViews live under the HTML overlay
     const contentWidth = Math.max(0, winWidth - sidebar);
+    const contentHeight = Math.max(0, winHeight - contentY);
 
     const panes          = this.panes.get(this.activeWorkspaceId);
     const activePanes    = panes.filter(Boolean).length || 1;
@@ -424,7 +518,7 @@ class VeilCore {
       if (!tabId) continue;
       const view = this.liveViews.get(tabId);
       if (!view) continue;
-      view.setBounds({ x, y: 0, width: paneWidth, height: winHeight });
+      view.setBounds({ x, y: contentY, width: paneWidth, height: contentHeight });
       x += paneWidth + gap;
     }
 
@@ -449,15 +543,22 @@ class VeilCore {
       workspaceTabs[wsId] = order.map((tid) => {
         const t = this.tabs.get(tid);
         return {
-          id: t.id,
-          title: t.title,
-          url: t.url,
-          favicon: t.favicon,
-          loading: !!t.loading,
-          live: this.liveViews.has(tid)
+          id:           t.id,
+          title:        t.title,
+          url:          t.url,
+          favicon:      t.favicon,
+          loading:      !!t.loading,
+          live:         this.liveViews.has(tid),
+          zoom:         t.zoom || 1.0,
+          canGoBack:    !!t.canGoBack,
+          canGoForward: !!t.canGoForward,
         };
       });
     }
+
+    // Navigation state for the focused pane's tab
+    const focusedTabId = this.panes.get(this.activeWorkspaceId)[this.focusedPane];
+    const focusedTab   = focusedTabId ? this.tabs.get(focusedTabId) : null;
 
     return {
       workspaces:        this.workspaces,
@@ -470,6 +571,11 @@ class VeilCore {
         ? { id: this.glance.id, url: this.glance.url, title: this.glance.title }
         : null,
       adblock: { blocked: this.adblockStats.blocked },
+      // Focused pane navigation state
+      currentUrl:   focusedTab ? focusedTab.url   : "",
+      canGoBack:    focusedTab ? !!focusedTab.canGoBack    : false,
+      canGoForward: focusedTab ? !!focusedTab.canGoForward : false,
+      zoom:         focusedTab ? (focusedTab.zoom || 1.0)  : 1.0,
     };
   }
 }

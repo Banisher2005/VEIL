@@ -1,7 +1,7 @@
 const { contextBridge, ipcRenderer } = require("electron");
 
 contextBridge.exposeInMainWorld("veil", {
-  // ---- renderer → main (fire-and-forget) ----
+  // ── renderer → main (fire-and-forget) ────────────────────────────────────
   newTab:           ()           => ipcRenderer.send("veil:new-tab"),
   newTabWithUrl:    (url)        => ipcRenderer.send("veil:new-tab-with-url", url),
   closeTab:         (tabId)      => ipcRenderer.send("veil:close-tab", tabId),
@@ -16,17 +16,45 @@ contextBridge.exposeInMainWorld("veil", {
   promoteGlance:    ()           => ipcRenderer.send("veil:promote-glance"),
   openOmnibox:      ()           => ipcRenderer.send("veil:omnibox-open"),
   closeOmnibox:     ()           => ipcRenderer.send("veil:omnibox-close"),
-  // Content-script: open Glance for a given URL (from Alt+Click)
   openGlance:       (url)        => ipcRenderer.send("veil:open-glance-url", url),
-  // Settings mutations
   setSetting:       (key, value) => ipcRenderer.send("veil:set-setting", key, value),
   resetSettings:    ()           => ipcRenderer.send("veil:reset-settings"),
 
-  // ---- renderer → main (async, returns a Promise) ----
-  queryOmnibox:  (query) => ipcRenderer.invoke("veil:omnibox-query", query),
-  getSettings:   ()      => ipcRenderer.invoke("veil:get-settings"),
+  // ── Window controls ───────────────────────────────────────────────────────
+  winMinimize: () => ipcRenderer.send("veil:win-minimize"),
+  winMaximize: () => ipcRenderer.send("veil:win-maximize"),
+  winClose:    () => ipcRenderer.send("veil:win-close"),
 
-  // ---- main → renderer (subscriptions) ----
-  onState:        (cb) => ipcRenderer.on("veil:state",        (_e, state) => cb(state)),
-  onFocusOmnibox: (cb) => ipcRenderer.on("veil:focus-omnibox", ()        => cb()),
+  // ── Navigation ────────────────────────────────────────────────────────────
+  goBack:    () => ipcRenderer.send("veil:go-back"),
+  goForward: () => ipcRenderer.send("veil:go-forward"),
+  reload:    () => ipcRenderer.send("veil:reload"),
+
+  // ── Find in page ──────────────────────────────────────────────────────────
+  find:     (text, forward) => ipcRenderer.send("veil:find",      text, forward),
+  findNext: (text, forward) => ipcRenderer.send("veil:find-next", text, forward),
+  findStop: ()              => ipcRenderer.send("veil:find-stop"),
+
+  // ── Zoom ──────────────────────────────────────────────────────────────────
+  setZoom: (factor) => ipcRenderer.send("veil:set-zoom", factor),
+
+  // ── Bookmarks ─────────────────────────────────────────────────────────────
+  bookmarkToggle: (url, title) => ipcRenderer.send("veil:bookmark-toggle", url, title),
+  bookmarkCheck:  (url)        => ipcRenderer.invoke("veil:bookmark-check", url),
+  getBookmarks:   ()           => ipcRenderer.invoke("veil:get-bookmarks"),
+
+  // ── renderer → main (async, returns a Promise) ───────────────────────────
+  queryOmnibox: (query) => ipcRenderer.invoke("veil:omnibox-query", query),
+  getSettings:  ()      => ipcRenderer.invoke("veil:get-settings"),
+
+  // ── main → renderer (subscriptions) ──────────────────────────────────────
+  onState:          (cb) => ipcRenderer.on("veil:state",          (_e, s)  => cb(s)),
+  onFocusOmnibox:   (cb) => ipcRenderer.on("veil:focus-omnibox",  ()       => cb()),
+  onOpenFind:       (cb) => ipcRenderer.on("veil:open-find",       ()       => cb()),
+  onEscape:         (cb) => ipcRenderer.on("veil:escape",          ()       => cb()),
+  onFindResult:     (cb) => ipcRenderer.on("veil:find-result",     (_e, r)  => cb(r)),
+  onBookmarkState:  (cb) => ipcRenderer.on("veil:bookmark-state",  (_e, bs) => cb(bs)),
+  onDownloadStart:  (cb) => ipcRenderer.on("veil:download-start",  (_e, d)  => cb(d)),
+  onDownloadProgress:(cb)=> ipcRenderer.on("veil:download-progress",(_e,d)  => cb(d)),
+  onDownloadDone:   (cb) => ipcRenderer.on("veil:download-done",   (_e, d)  => cb(d)),
 });
