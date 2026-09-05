@@ -24,6 +24,7 @@ contextBridge.exposeInMainWorld("veil", {
   promoteGlance:         ()            => ipcRenderer.send("veil:promote-glance"),
   openOmnibox:           ()            => ipcRenderer.send("veil:omnibox-open"),
   closeOmnibox:          ()            => ipcRenderer.send("veil:omnibox-close"),
+  setOverlayActive:      (active)      => ipcRenderer.send("veil:set-overlay-active", active),
   openGlance:            (url)         => ipcRenderer.send("veil:open-glance-url", url),
   setSetting:            (key, value)  => ipcRenderer.send("veil:set-setting", key, value),
   resetSettings:         ()            => ipcRenderer.send("veil:reset-settings"),

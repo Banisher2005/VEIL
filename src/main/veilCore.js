@@ -60,7 +60,6 @@ class VeilCore {
       this.panes.set(ws.id, [null, null]);
 
       for (const t of wsTabs) {
-        // Skip any existing newtab URLs so they point to the fresh valid current path
         if (!t.url || t.url.includes("newtab.html") || (t.title && t.title.includes("New Tab"))) continue;
 
         this.tabs.set(t.id, {
@@ -77,7 +76,6 @@ class VeilCore {
         this.tabOrder.get(ws.id).push(t.id);
       }
 
-      // If no valid persistent tabs, start with one new tab
       if (!this.tabOrder.get(ws.id).length) {
         const fresh = uid();
         this.tabs.set(fresh, {
@@ -155,11 +153,9 @@ class VeilCore {
 
   switchWorkspace(workspaceId) {
     if (workspaceId === this.activeWorkspaceId || !this.tabOrder.has(workspaceId)) return;
-    this._detachActivePanes();
     this.activeWorkspaceId = workspaceId;
     this.focusedPane       = 0;
 
-    // If workspace somehow has no tabs, make sure one exists
     if (!this.tabOrder.get(workspaceId).length) {
       this.newTab(workspaceId);
     } else {
@@ -195,7 +191,7 @@ class VeilCore {
   newTab(workspaceId = this.activeWorkspaceId, url = NEW_TAB_URL) {
     const tabId = uid();
     this.tabs.set(tabId, {
-      id: tabId,
+      id:           tabId,
       workspaceId,
       url,
       title:        url === NEW_TAB_URL ? "New Tab" : url,
@@ -215,7 +211,6 @@ class VeilCore {
       this._assignToPane(this.focusedPane, tabId);
     }
 
-    // Always relayout so new BrowserView gets immediate bounds!
     this._relayout();
     this._emit();
     return tabId;
@@ -265,7 +260,6 @@ class VeilCore {
 
     this.tabs.delete(tabId);
 
-    // If active workspace is now empty, immediately create a fresh tab
     if (order && order.length === 0) {
       this.newTab(tab.workspaceId);
       return;
@@ -415,17 +409,12 @@ class VeilCore {
     if (currentlySplit) {
       const keepIdx   = this.focusedPane;
       const dropIdx   = keepIdx === 0 ? 1 : 0;
-      const dropTabId = panes[dropIdx];
-      if (dropTabId && this.liveViews.has(dropTabId)) {
-        this._destroyView(this.liveViews.get(dropTabId));
-        this.liveViews.delete(dropTabId);
-      }
       panes[dropIdx] = null;
       this.focusedPane = 0;
     } else {
       const order       = this.tabOrder.get(this.activeWorkspaceId);
       const currentId   = panes[0];
-      const next        = order.find((tid) => tid !== currentId && !this._isLive(tid));
+      const next        = order.find((tid) => tid !== currentId);
       const tabForPane1 = next || this.newTab(this.activeWorkspaceId, NEW_TAB_URL);
       this._assignToPane(1, tabForPane1);
       this.focusedPane = 1;
@@ -491,11 +480,6 @@ class VeilCore {
     });
     this.tabOrder.get(this.activeWorkspaceId).push(tabId);
 
-    const existing = this.panes.get(this.activeWorkspaceId)[this.focusedPane];
-    if (existing && this.liveViews.has(existing)) {
-      this._destroyView(this.liveViews.get(existing));
-      this.liveViews.delete(existing);
-    }
     this.liveViews.set(tabId, view);
     this.panes.get(this.activeWorkspaceId)[this.focusedPane] = tabId;
 
@@ -518,7 +502,7 @@ class VeilCore {
   }
 
   setOverlayActive(active) {
-    this.overlayActive = active;
+    this.overlayActive = !!active;
     this._relayout();
   }
 
@@ -533,15 +517,7 @@ class VeilCore {
     const tab = this.tabs.get(tabId);
     if (!tab) return;
     const panes = this.panes.get(this.activeWorkspaceId);
-
-    const existingHere = panes[paneIndex];
-    if (existingHere === tabId) return;
-
-    if (existingHere && this.liveViews.has(existingHere) && !this._tabUsedElsewhere(existingHere, paneIndex)) {
-      // Detach from window to keep alive without unnecessary destruction
-      const oldView = this.liveViews.get(existingHere);
-      try { this.win.removeBrowserView(oldView); } catch (_) {}
-    }
+    if (!panes) return;
 
     let view = this.liveViews.get(tabId);
     if (!view) {
@@ -606,19 +582,12 @@ class VeilCore {
       });
 
       this.liveViews.set(tabId, view);
+      try {
+        this.win.addBrowserView(view);
+      } catch (_) {}
     }
 
-    try {
-      this.win.addBrowserView(view);
-    } catch (_) {}
-
     panes[paneIndex] = tabId;
-  }
-
-  _tabUsedElsewhere(tabId, excludingPaneIdx) {
-    const curPanes = this.panes.get(this.activeWorkspaceId);
-    if (!curPanes) return false;
-    return curPanes.some((t, i) => t === tabId && i !== excludingPaneIdx);
   }
 
   _isLive(tabId) { return this.liveViews.has(tabId); }
@@ -650,19 +619,6 @@ class VeilCore {
     });
   }
 
-  _detachActivePanes() {
-    const panes = this.panes.get(this.activeWorkspaceId);
-    if (!panes) return;
-    for (const tabId of panes) {
-      if (tabId && this.liveViews.has(tabId)) {
-        const view = this.liveViews.get(tabId);
-        try {
-          this.win.removeBrowserView(view);
-        } catch (_) {}
-      }
-    }
-  }
-
   _rebuildActivePanes() {
     const panes   = this.panes.get(this.activeWorkspaceId);
     const order   = this.tabOrder.get(this.activeWorkspaceId);
@@ -689,16 +645,6 @@ class VeilCore {
   _relayout() {
     const [winWidth, winHeight] = this.win.getContentSize();
 
-    if (this.overlayActive) {
-      for (const view of this.liveViews.values()) {
-        try { view.setBounds({ x: 0, y: 0, width: 0, height: 0 }); } catch (_) {}
-      }
-      if (this.glance) {
-        try { this.glance.view.setBounds({ x: 0, y: 0, width: 0, height: 0 }); } catch (_) {}
-      }
-      return;
-    }
-
     const titlebarH    = this.chromeVisible ? NAVBAR_HEIGHT : 0;
     const sidebarWidth = this.chromeVisible
       ? (this.sidebarCollapsed
@@ -718,6 +664,22 @@ class VeilCore {
       ? Math.floor((contentWidth - gap) / 2)
       : contentWidth;
 
+    const activeTabSet = new Set(panes.filter(Boolean));
+
+    // When an overlay/modal is open, move views offscreen to expose the HTML layer without 0x0 destruction
+    if (this.overlayActive) {
+      for (const view of this.liveViews.values()) {
+        try {
+          view.setBounds({ x: -20000, y: -20000, width: paneWidth, height: contentHeight });
+        } catch (_) {}
+      }
+      if (this.glance) {
+        try { this.glance.view.setBounds({ x: -20000, y: -20000, width: 200, height: 200 }); } catch (_) {}
+      }
+      return;
+    }
+
+    // Set bounds for the active pane views
     let x = contentX;
     for (const tabId of panes) {
       if (!tabId) continue;
@@ -725,8 +687,18 @@ class VeilCore {
       if (!view) continue;
       try {
         view.setBounds({ x, y: contentY, width: paneWidth, height: contentHeight });
+        this.win.setTopBrowserView(view);
       } catch (_) {}
       x += paneWidth + gap;
+    }
+
+    // Move all other background / inactive workspace views offscreen
+    // NEVER removeBrowserView or resize to 0x0 (prevents Linux black screen & texture destruction)
+    for (const [tabId, view] of this.liveViews.entries()) {
+      if (activeTabSet.has(tabId)) continue;
+      try {
+        view.setBounds({ x: -20000, y: -20000, width: paneWidth, height: contentHeight });
+      } catch (_) {}
     }
 
     if (this.glance) {

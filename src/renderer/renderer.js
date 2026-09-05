@@ -95,6 +95,23 @@ let suggestionIndex    = -1;
 let selectedColor      = "#a78bfa";
 let isOmniboxEditing   = false;
 
+// Overlay Helper (Keeps HTML modals visible above native BrowserView)
+function isAnyModalOrOverlayOpen() {
+  return (
+    !workspaceModal.classList.contains("hidden") ||
+    !historyModal.classList.contains("hidden") ||
+    !bookmarksModal.classList.contains("hidden") ||
+    !settingsModal.classList.contains("hidden") ||
+    !shieldPanel.classList.contains("hidden") ||
+    !omniboxDropdown.classList.contains("hidden") ||
+    isOmniboxEditing
+  );
+}
+
+function checkAndRestoreOverlay() {
+  window.veil.setOverlayActive(isAnyModalOrOverlayOpen());
+}
+
 // ── Window Controls ───────────────────────────────────────────────────────────
 winMinBtn.addEventListener("click",   () => window.veil.winMinimize());
 winMaxBtn.addEventListener("click",   () => window.veil.winMaximize());
@@ -126,7 +143,12 @@ function render(state) {
     label.textContent = ws.name;
     chip.appendChild(label);
 
-    chip.addEventListener("click", () => window.veil.switchWorkspace(ws.id));
+    chip.addEventListener("click", (e) => {
+      e.stopPropagation();
+      closeAllModals();
+      window.veil.switchWorkspace(ws.id);
+    });
+
     chip.addEventListener("contextmenu", (e) => {
       e.preventDefault();
       if (state.workspaces.length > 1) {
@@ -183,7 +205,10 @@ function render(state) {
     });
     card.appendChild(closeBtn);
 
-    card.addEventListener("click", () => window.veil.activateTab(tab.id));
+    card.addEventListener("click", () => {
+      closeAllModals();
+      window.veil.activateTab(tab.id);
+    });
     tabListEl.appendChild(card);
   }
 
@@ -264,6 +289,7 @@ function activateOmnibox() {
   omniboxPill.classList.add("editing");
   const rawUrl = (currentState && currentState.currentUrl) || "";
   omniboxField.value = (!rawUrl || rawUrl.includes("newtab.html")) ? "" : rawUrl;
+  window.veil.setOverlayActive(true);
   omniboxField.focus();
   omniboxField.select();
   loadOmniboxSuggestions(omniboxField.value);
@@ -274,6 +300,7 @@ function deactivateOmnibox() {
   omniboxPill.classList.remove("editing");
   omniboxDropdown.classList.add("hidden");
   omniboxField.blur();
+  checkAndRestoreOverlay();
 }
 
 omniboxPill.addEventListener("click", (e) => {
@@ -292,14 +319,12 @@ function loadOmniboxSuggestions(query) {
     currentSuggestions = [];
 
     if (trimmed) {
-      // Suggest search engine
       currentSuggestions.push({
         type: "search",
         title: `Search Google for "${trimmed}"`,
         url: `https://www.google.com/search?q=${encodeURIComponent(trimmed)}`,
       });
 
-      // Suggest direct navigation if looks like domain
       if (trimmed.includes(".") && !trimmed.includes(" ")) {
         const directUrl = trimmed.startsWith("http") ? trimmed : `https://${trimmed}`;
         currentSuggestions.push({
@@ -310,7 +335,6 @@ function loadOmniboxSuggestions(query) {
       }
     }
 
-    // Add history matches
     (results || []).forEach((item) => {
       currentSuggestions.push({
         type: "history",
@@ -414,18 +438,27 @@ window.veil.onBookmarkState((bs) => {
   }
 });
 
-// Reset zoom when clicking zoom badge
 zoomBadge.addEventListener("click", () => window.veil.setZoom(1.0));
 
 // ── Brave Shield Panel ───────────────────────────────────────────────────────
 braveShieldBtn.addEventListener("click", (e) => {
   e.stopPropagation();
-  shieldPanel.classList.toggle("hidden");
+  const willShow = shieldPanel.classList.contains("hidden");
+  if (willShow) {
+    shieldPanel.classList.remove("hidden");
+    window.veil.setOverlayActive(true);
+  } else {
+    shieldPanel.classList.add("hidden");
+    checkAndRestoreOverlay();
+  }
 });
 
 document.addEventListener("click", (e) => {
   if (!shieldPanel.contains(e.target) && e.target !== braveShieldBtn) {
-    shieldPanel.classList.add("hidden");
+    if (!shieldPanel.classList.contains("hidden")) {
+      shieldPanel.classList.add("hidden");
+      checkAndRestoreOverlay();
+    }
   }
   if (!omniboxPill.contains(e.target) && !omniboxDropdown.contains(e.target)) {
     if (isOmniboxEditing) deactivateOmnibox();
@@ -446,11 +479,17 @@ shieldToggleStrip.addEventListener("change", (e) => {
 addWorkspaceBtn.addEventListener("click", () => {
   workspaceNameInput.value = "";
   workspaceModal.classList.remove("hidden");
+  window.veil.setOverlayActive(true);
   workspaceNameInput.focus();
 });
 
-workspaceCancelBtn.addEventListener("click", () => workspaceModal.classList.add("hidden"));
-workspaceBackdrop.addEventListener("click",  () => workspaceModal.classList.add("hidden"));
+workspaceCancelBtn.addEventListener("click", closeWorkspaceModal);
+workspaceBackdrop.addEventListener("click",  closeWorkspaceModal);
+
+function closeWorkspaceModal() {
+  workspaceModal.classList.add("hidden");
+  checkAndRestoreOverlay();
+}
 
 workspacePalette.querySelectorAll(".color-dot").forEach((dot) => {
   dot.addEventListener("click", () => {
@@ -463,26 +502,32 @@ workspacePalette.querySelectorAll(".color-dot").forEach((dot) => {
 function submitNewWorkspace() {
   const name = workspaceNameInput.value.trim() || `Workspace ${(currentState && currentState.workspaces.length + 1) || 1}`;
   window.veil.newWorkspace(name, selectedColor);
-  workspaceModal.classList.add("hidden");
+  closeWorkspaceModal();
 }
 
 workspaceSubmitBtn.addEventListener("click", submitNewWorkspace);
 workspaceNameInput.addEventListener("keydown", (e) => {
   if (e.key === "Enter") submitNewWorkspace();
-  if (e.key === "Escape") workspaceModal.classList.add("hidden");
+  if (e.key === "Escape") closeWorkspaceModal();
 });
 
 // ── History Modal ───────────────────────────────────────────────────────────
 historyNavBtn.addEventListener("click", openHistoryModal);
-historyCloseBtn.addEventListener("click", () => historyModal.classList.add("hidden"));
-historyBackdrop.addEventListener("click", () => historyModal.classList.add("hidden"));
+historyCloseBtn.addEventListener("click", closeHistoryModal);
+historyBackdrop.addEventListener("click", closeHistoryModal);
 window.veil.onOpenHistory(openHistoryModal);
 
 function openHistoryModal() {
   historyModal.classList.remove("hidden");
+  window.veil.setOverlayActive(true);
   historySearchInput.value = "";
   historySearchInput.focus();
   loadHistoryList("");
+}
+
+function closeHistoryModal() {
+  historyModal.classList.add("hidden");
+  checkAndRestoreOverlay();
 }
 
 historySearchInput.addEventListener("input", (e) => loadHistoryList(e.target.value));
@@ -516,8 +561,8 @@ function loadHistoryList(query) {
       info.appendChild(url);
 
       info.addEventListener("click", () => {
+        closeHistoryModal();
         window.veil.navigate(item.url);
-        historyModal.classList.add("hidden");
       });
 
       const delBtn = document.createElement("button");
@@ -545,15 +590,21 @@ historyClearBtn.addEventListener("click", () => {
 
 // ── Bookmarks Modal ─────────────────────────────────────────────────────────
 bookmarksNavBtn.addEventListener("click", openBookmarksModal);
-bookmarksCloseBtn.addEventListener("click", () => bookmarksModal.classList.add("hidden"));
-bookmarksBackdrop.addEventListener("click", () => bookmarksModal.classList.add("hidden"));
+bookmarksCloseBtn.addEventListener("click", closeBookmarksModal);
+bookmarksBackdrop.addEventListener("click", closeBookmarksModal);
 window.veil.onOpenBookmarks(openBookmarksModal);
 
 function openBookmarksModal() {
   bookmarksModal.classList.remove("hidden");
+  window.veil.setOverlayActive(true);
   bookmarksSearchInput.value = "";
   bookmarksSearchInput.focus();
   loadBookmarksList("");
+}
+
+function closeBookmarksModal() {
+  bookmarksModal.classList.add("hidden");
+  checkAndRestoreOverlay();
 }
 
 bookmarksSearchInput.addEventListener("input", (e) => loadBookmarksList(e.target.value));
@@ -587,8 +638,8 @@ function loadBookmarksList(query) {
       info.appendChild(url);
 
       info.addEventListener("click", () => {
+        closeBookmarksModal();
         window.veil.navigate(item.url);
-        bookmarksModal.classList.add("hidden");
       });
 
       const delBtn = document.createElement("button");
@@ -609,11 +660,12 @@ function loadBookmarksList(query) {
 
 // ── Settings Modal ───────────────────────────────────────────────────────────
 settingsBtn.addEventListener("click", openSettingsModal);
-settingsCloseBtn.addEventListener("click", () => settingsModal.classList.add("hidden"));
-settingsBackdrop.addEventListener("click", () => settingsModal.classList.add("hidden"));
+settingsCloseBtn.addEventListener("click", closeSettingsModal);
+settingsBackdrop.addEventListener("click", closeSettingsModal);
 
 function openSettingsModal() {
   settingsModal.classList.remove("hidden");
+  window.veil.setOverlayActive(true);
   window.veil.getSettings().then((s) => {
     if (!s) return;
     document.getElementById("setting-accent-color").value   = s.accentColor || "#a78bfa";
@@ -623,6 +675,11 @@ function openSettingsModal() {
     document.getElementById("setting-strip-tracking").checked = s.stripTrackingParams !== false;
     document.getElementById("setting-glance-trigger").value = s.glanceTrigger || "alt";
   });
+}
+
+function closeSettingsModal() {
+  settingsModal.classList.add("hidden");
+  checkAndRestoreOverlay();
 }
 
 document.getElementById("setting-accent-color").addEventListener("change", (e) => {
@@ -757,5 +814,6 @@ function closeAllModals() {
   shieldPanel.classList.add("hidden");
   closeFindBar();
   deactivateOmnibox();
+  window.veil.setOverlayActive(false);
   if (currentState && currentState.glance) window.veil.closeGlance();
 }

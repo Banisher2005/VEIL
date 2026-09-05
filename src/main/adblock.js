@@ -97,6 +97,49 @@ function hostnameMatchesBlocklist(hostname) {
   return false;
 }
 
+// ─── Ad URL Path / Substring Patterns ─────────────────────────────────────────
+const AD_URL_PATTERNS = [
+  "/pagead/",
+  "/ptracking",
+  "/api/stats/ads",
+  "/get_midroll_info",
+  "/doubleclick/",
+  "/adservice/",
+  "/adsystem/",
+  "googleads",
+  "googleadservices",
+  "googlesyndication",
+  "adnxs.com",
+  "advertising.com",
+  "criteo.com",
+  "taboola.com",
+  "outbrain.com",
+  "scorecardresearch",
+  "moatads.com",
+  "pubmatic.com",
+  "rubiconproject",
+  "casalemedia",
+  "openx.net",
+  "smartadserver",
+  "amazon-adsystem",
+  "adroll.com",
+  "popads.net",
+  "propellerads.com",
+  "adcolony.com",
+  "unityads",
+  "vungle.com",
+  "chartboost.com",
+  "ironsrc.com",
+  "inmobi.com",
+];
+
+function shouldBlockUrl(urlStr, hostname) {
+  if (hostnameMatchesBlocklist(hostname)) return true;
+  if (!urlStr) return false;
+  const lower = urlStr.toLowerCase();
+  return AD_URL_PATTERNS.some((pat) => lower.includes(pat));
+}
+
 /**
  * Wires ad/tracker blocking into a session's webRequest pipeline.
  * Call once per Electron `session` (we use the default session for all tabs).
@@ -119,7 +162,7 @@ function installAdBlocker(session, stats, settings) {
       return callback({ cancel: false });
     }
 
-    if (hostnameMatchesBlocklist(hostname)) {
+    if (shouldBlockUrl(details.url, hostname)) {
       stats.blocked += 1;
       return callback({ cancel: true });
     }

@@ -178,6 +178,7 @@ function createWindow() {
   ipcMain.on("veil:promote-glance",          ()                => core.promoteGlance());
   ipcMain.on("veil:omnibox-open",            ()                => core.setOverlayActive(true));
   ipcMain.on("veil:omnibox-close",           ()                => core.setOverlayActive(false));
+  ipcMain.on("veil:set-overlay-active",      (_e, active)      => core.setOverlayActive(active));
 
   // Content-script: Alt+Click link → open Glance
   ipcMain.on("veil:open-glance-url", (_e, url)   => core.openGlanceFromUrl(url));
