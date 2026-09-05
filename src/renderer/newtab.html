@@ -1,143 +1,414 @@
 <!DOCTYPE html>
 <html lang="en">
 <head>
-<meta charset="utf-8" />
-<title>New Tab — VEIL</title>
-<style>
-  @import url('https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600&display=swap');
+  <meta charset="utf-8" />
+  <title>New Tab — VEIL</title>
+  <style>
+    :root {
+      --accent: #a78bfa;
+      --accent-glow: rgba(167, 139, 250, 0.25);
+      --bg: #09090d;
+      --card-bg: rgba(255, 255, 255, 0.04);
+      --card-hover: rgba(255, 255, 255, 0.08);
+      --border: rgba(255, 255, 255, 0.08);
+      --text: #f4f4f7;
+      --text-dim: #9ca3af;
+      --text-muted: #5b6270;
+      --font: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+    }
 
-  :root {
-    --accent: #a78bfa;
-    --bg: #09090b;
-    --card: rgba(255,255,255,0.03);
-    --border: rgba(255,255,255,0.07);
-    --text: #ededef;
-    --text-dim: #52525b;
-  }
+    *, *::before, *::after {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+    }
 
-  *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+    html, body {
+      height: 100%;
+      width: 100%;
+      overflow-x: hidden;
+      background: var(--bg);
+      color: var(--text);
+      font-family: var(--font);
+      user-select: none;
+    }
 
-  html, body {
-    height: 100%; width: 100%; overflow: hidden;
-    background: var(--bg); color: var(--text);
-    font-family: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
-    user-select: none;
-  }
+    body {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      padding: 40px 20px;
+      position: relative;
+    }
 
-  body {
-    display: flex; flex-direction: column;
-    align-items: center; justify-content: center;
-    gap: 48px;
-  }
+    /* Ambient Aurora Glow */
+    body::before {
+      content: "";
+      position: fixed;
+      inset: 0;
+      pointer-events: none;
+      background: radial-gradient(circle at 50% 35%, rgba(167, 139, 250, 0.12) 0%, transparent 60%);
+      animation: pulse 8s ease-in-out infinite alternate;
+    }
 
-  /* Subtle animated background glow */
-  body::before {
-    content: "";
-    position: fixed; inset: 0; pointer-events: none;
-    background: radial-gradient(ellipse 60% 40% at 50% 60%, rgba(167,139,250,0.06) 0%, transparent 70%);
-    animation: breathe 6s ease-in-out infinite alternate;
-  }
-  @keyframes breathe {
-    from { opacity: 0.6; }
-    to   { opacity: 1.0; }
-  }
+    @keyframes pulse {
+      from { opacity: 0.6; transform: scale(0.98); }
+      to   { opacity: 1.0; transform: scale(1.02); }
+    }
 
-  /* Wordmark */
-  .wordmark {
-    font-size: 36px;
-    font-weight: 300;
-    letter-spacing: 0.4em;
-    text-transform: uppercase;
-    color: var(--accent);
-    opacity: 0.22;
-    animation: fadeUp 0.7s ease both;
-  }
+    .container {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 32px;
+      max-width: 720px;
+      width: 100%;
+      z-index: 10;
+      animation: fadeIn 0.4s ease-out;
+    }
 
-  /* Shortcut grid */
-  .shortcuts {
-    display: grid;
-    grid-template-columns: repeat(2, 1fr);
-    gap: 10px;
-    width: min(380px, 88vw);
-    animation: fadeUp 0.7s 0.1s ease both;
-  }
+    @keyframes fadeIn {
+      from { opacity: 0; transform: translateY(12px); }
+      to   { opacity: 1; transform: translateY(0); }
+    }
 
-  .sc-card {
-    display: flex; align-items: center; gap: 12px;
-    padding: 12px 14px;
-    background: var(--card);
-    border: 1px solid var(--border);
-    border-radius: 10px;
-    transition: background 0.2s;
-  }
-  .sc-card:hover { background: rgba(255,255,255,0.05); }
+    /* Brand Header */
+    .brand {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 8px;
+    }
 
-  .sc-keys {
-    display: flex; gap: 4px; align-items: center; flex-shrink: 0;
-  }
+    .logo-row {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+    }
 
-  kbd {
-    display: inline-flex; align-items: center; justify-content: center;
-    background: rgba(255,255,255,0.06);
-    border: 1px solid rgba(255,255,255,0.12);
-    border-bottom-width: 2px;
-    border-radius: 5px;
-    padding: 2px 7px;
-    font-size: 11px;
-    font-family: inherit;
-    color: var(--text);
-    min-width: 24px;
-  }
+    .logo-icon {
+      color: var(--accent);
+      filter: drop-shadow(0 0 16px var(--accent-glow));
+    }
 
-  .sc-label {
-    font-size: 12px;
-    color: var(--text-dim);
-    line-height: 1.3;
-  }
+    .logo-text {
+      font-size: 32px;
+      font-weight: 700;
+      letter-spacing: 0.2em;
+      color: var(--text);
+      text-transform: uppercase;
+    }
 
-  .hint-line {
-    font-size: 12px;
-    color: var(--text-dim);
-    animation: fadeUp 0.7s 0.2s ease both;
-    opacity: 0.7;
-  }
+    .shield-badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      background: rgba(167, 139, 250, 0.1);
+      border: 1px solid rgba(167, 139, 250, 0.25);
+      border-radius: 9999px;
+      padding: 3px 12px;
+      font-size: 11px;
+      font-weight: 600;
+      color: var(--accent);
+      letter-spacing: 0.04em;
+    }
 
-  @keyframes fadeUp {
-    from { opacity: 0; transform: translateY(14px); }
-    to   { opacity: 1; transform: none; }
-  }
-</style>
+    /* Search Bar */
+    .search-wrapper {
+      width: 100%;
+      max-width: 580px;
+      position: relative;
+    }
+
+    .search-bar {
+      width: 100%;
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      background: rgba(255, 255, 255, 0.05);
+      border: 1px solid var(--border);
+      border-radius: 9999px;
+      padding: 12px 20px;
+      box-shadow: 0 4px 20px rgba(0, 0, 0, 0.35);
+      transition: all 0.2s cubic-bezier(0.16, 1, 0.3, 1);
+    }
+
+    .search-bar:focus-within {
+      background: rgba(18, 18, 24, 0.95);
+      border-color: var(--accent);
+      box-shadow: 0 0 0 3px var(--accent-glow), 0 8px 30px rgba(0, 0, 0, 0.5);
+    }
+
+    .search-bar svg {
+      color: var(--text-muted);
+      flex-shrink: 0;
+    }
+
+    .search-bar input {
+      flex: 1;
+      background: transparent;
+      border: none;
+      outline: none;
+      color: var(--text);
+      font-size: 15px;
+      font-family: inherit;
+    }
+
+    .search-bar input::placeholder {
+      color: var(--text-muted);
+    }
+
+    /* Speed Dial Shortcuts Grid */
+    .speed-dial {
+      display: grid;
+      grid-template-columns: repeat(4, 1fr);
+      gap: 14px;
+      width: 100%;
+      max-width: 580px;
+    }
+
+    .dial-card {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 8px;
+      padding: 16px 12px;
+      background: var(--card-bg);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      cursor: pointer;
+      text-decoration: none;
+      color: var(--text);
+      transition: all 0.2s cubic-bezier(0.16, 1, 0.3, 1);
+    }
+
+    .dial-card:hover {
+      background: var(--card-hover);
+      border-color: rgba(255, 255, 255, 0.2);
+      transform: translateY(-2px);
+      box-shadow: 0 6px 16px rgba(0, 0, 0, 0.4);
+    }
+
+    .dial-icon {
+      width: 36px;
+      height: 36px;
+      border-radius: 8px;
+      background: rgba(255, 255, 255, 0.06);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 16px;
+      font-weight: 700;
+      color: var(--accent);
+    }
+
+    .dial-title {
+      font-size: 12px;
+      font-weight: 500;
+      color: var(--text-dim);
+    }
+
+    /* Brave-Style Privacy Stats */
+    .stats-card {
+      display: flex;
+      align-items: center;
+      justify-content: space-around;
+      width: 100%;
+      max-width: 580px;
+      padding: 14px 20px;
+      background: rgba(0, 0, 0, 0.3);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+    }
+
+    .stat-item {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 2px;
+    }
+
+    .stat-val {
+      font-size: 18px;
+      font-weight: 700;
+      color: var(--accent);
+    }
+
+    .stat-label {
+      font-size: 10.5px;
+      font-weight: 500;
+      color: var(--text-muted);
+      letter-spacing: 0.02em;
+    }
+
+    /* Shortcuts Cheatsheet */
+    .shortcuts-bar {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: center;
+      gap: 12px;
+      padding: 0 10px;
+    }
+
+    .sc-item {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      font-size: 11px;
+      color: var(--text-muted);
+    }
+
+    kbd {
+      background: rgba(255, 255, 255, 0.07);
+      border: 1px solid var(--border);
+      border-radius: 4px;
+      padding: 2px 6px;
+      font-size: 10px;
+      color: var(--text-dim);
+      font-family: inherit;
+    }
+  </style>
 </head>
 <body>
-  <div class="wordmark">veil</div>
+  <div class="container">
+    <!-- Brand -->
+    <div class="brand">
+      <div class="logo-row">
+        <svg class="logo-icon" width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5">
+          <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/>
+        </svg>
+        <span class="logo-text">VEIL</span>
+      </div>
+      <div class="shield-badge">
+        <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5">
+          <polyline points="20 6 9 17 4 12"/>
+        </svg>
+        <span>Privacy Shields Active</span>
+      </div>
+    </div>
 
-  <div class="shortcuts">
-    <div class="sc-card">
-      <div class="sc-keys"><kbd>Ctrl</kbd><kbd>L</kbd></div>
-      <div class="sc-label">Open address bar</div>
+    <!-- Search Input -->
+    <div class="search-wrapper">
+      <form id="search-form" class="search-bar">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+          <circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/>
+        </svg>
+        <input
+          id="search-input"
+          type="text"
+          placeholder="Search the web or enter URL…"
+          autocomplete="off"
+          spellcheck="false"
+          autofocus
+        />
+      </form>
     </div>
-    <div class="sc-card">
-      <div class="sc-keys"><kbd>Ctrl</kbd><kbd>T</kbd></div>
-      <div class="sc-label">New tab</div>
+
+    <!-- Speed Dial Shortcuts -->
+    <div class="speed-dial">
+      <div class="dial-card" data-url="https://www.google.com">
+        <div class="dial-icon" style="color:#4285f4">G</div>
+        <div class="dial-title">Google</div>
+      </div>
+      <div class="dial-card" data-url="https://www.youtube.com">
+        <div class="dial-icon" style="color:#ff0000">▶</div>
+        <div class="dial-title">YouTube</div>
+      </div>
+      <div class="dial-card" data-url="https://github.com">
+        <div class="dial-icon" style="color:#ffffff">⌥</div>
+        <div class="dial-title">GitHub</div>
+      </div>
+      <div class="dial-card" data-url="https://www.reddit.com">
+        <div class="dial-icon" style="color:#ff4500">●</div>
+        <div class="dial-title">Reddit</div>
+      </div>
+      <div class="dial-card" data-url="https://en.wikipedia.org">
+        <div class="dial-icon" style="color:#e2e8f0">W</div>
+        <div class="dial-title">Wikipedia</div>
+      </div>
+      <div class="dial-card" data-url="https://twitter.com">
+        <div class="dial-icon" style="color:#38bdf8">✕</div>
+        <div class="dial-title">X / Twitter</div>
+      </div>
+      <div class="dial-card" data-url="https://duckduckgo.com">
+        <div class="dial-icon" style="color:#fb923c">🦆</div>
+        <div class="dial-title">DuckDuckGo</div>
+      </div>
+      <div class="dial-card" data-url="https://news.ycombinator.com">
+        <div class="dial-icon" style="color:#f97316">Y</div>
+        <div class="dial-title">Hacker News</div>
+      </div>
     </div>
-    <div class="sc-card">
-      <div class="sc-keys"><kbd>Ctrl</kbd><kbd>F</kbd></div>
-      <div class="sc-label">Find in page</div>
+
+    <!-- Brave-Style Protection Metrics -->
+    <div class="stats-card">
+      <div class="stat-item">
+        <span class="stat-val">Enabled</span>
+        <span class="stat-label">AD &amp; TRACKER BLOCK</span>
+      </div>
+      <div class="stat-item">
+        <span class="stat-val">100%</span>
+        <span class="stat-label">LOCAL DATA PRIVACY</span>
+      </div>
+      <div class="stat-item">
+        <span class="stat-val">Active</span>
+        <span class="stat-label">REDIRECT GUARD</span>
+      </div>
     </div>
-    <div class="sc-card">
-      <div class="sc-keys"><kbd>Alt</kbd><kbd>←</kbd></div>
-      <div class="sc-label">Go back</div>
-    </div>
-    <div class="sc-card">
-      <div class="sc-keys"><kbd>Ctrl</kbd><kbd>+</kbd></div>
-      <div class="sc-label">Zoom in</div>
-    </div>
-    <div class="sc-card">
-      <div class="sc-keys"><kbd>Ctrl</kbd><kbd>Shift</kbd><kbd>F</kbd></div>
-      <div class="sc-label">Zen mode</div>
+
+    <!-- Standard Shortcut Hints -->
+    <div class="shortcuts-bar">
+      <div class="sc-item"><kbd>Ctrl</kbd><kbd>T</kbd> New Tab</div>
+      <div class="sc-item"><kbd>Ctrl</kbd><kbd>W</kbd> Close Tab</div>
+      <div class="sc-item"><kbd>Ctrl</kbd><kbd>Shift</kbd><kbd>T</kbd> Reopen Tab</div>
+      <div class="sc-item"><kbd>Ctrl</kbd><kbd>Tab</kbd> Next Tab</div>
+      <div class="sc-item"><kbd>Ctrl</kbd><kbd>L</kbd> Address Bar</div>
+      <div class="sc-item"><kbd>Alt</kbd><kbd>1-9</kbd> Workspaces</div>
+      <div class="sc-item"><kbd>Ctrl</kbd><kbd>\</kbd> Split View</div>
     </div>
   </div>
 
-  <div class="hint-line">Press <kbd>Ctrl</kbd> <kbd>L</kbd> to navigate anywhere</div>
+  <script>
+    const searchForm  = document.getElementById("search-form");
+    const searchInput = document.getElementById("search-input");
+
+    function navigate(destination) {
+      if (!destination) return;
+      let target = destination.trim();
+      if (!/^[a-z]+:\/\//i.test(target)) {
+        if (/^localhost(:\d+)?/.test(target) || /^[a-z0-9-]+(\.[a-z0-9-]+)+(\/.*)?$/i.test(target)) {
+          target = "https://" + target;
+        } else {
+          target = "https://www.google.com/search?q=" + encodeURIComponent(target);
+        }
+      }
+
+      if (window.veil && typeof window.veil.navigate === "function") {
+        window.veil.navigate(target);
+      } else {
+        window.location.href = target;
+      }
+    }
+
+    searchForm.addEventListener("submit", (e) => {
+      e.preventDefault();
+      const val = searchInput.value.trim();
+      if (val) navigate(val);
+    });
+
+    document.querySelectorAll(".dial-card").forEach((card) => {
+      card.addEventListener("click", () => {
+        const url = card.dataset.url;
+        if (url) navigate(url);
+      });
+    });
+
+    // Autofocus input
+    window.addEventListener("DOMContentLoaded", () => {
+      searchInput.focus();
+    });
+  </script>
 </body>
 </html>

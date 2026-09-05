@@ -74,6 +74,20 @@ class History {
   getRecent(limit = 10) {
     return this.entries.slice(0, limit);
   }
+
+  getAll() {
+    return this.entries;
+  }
+
+  remove(url) {
+    this.entries = this.entries.filter((e) => e.url !== url);
+    this.save();
+  }
+
+  clear() {
+    this.entries = [];
+    this.save();
+  }
 }
 
 module.exports = { History };

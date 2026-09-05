@@ -2,40 +2,43 @@ const { BrowserView, app } = require("electron");
 const path   = require("path");
 const crypto = require("crypto");
 const fs     = require("fs");
+const { pathToFileURL } = require("url");
 
 const { attachRedirectGuard, attachPopupGuard } = require("./redirectGuard");
 const { stripTrackingParams }                   = require("./adblock");
 const { History }                               = require("./history");
 
-const NEW_TAB_URL    = "file://" + path.join(__dirname, "..", "renderer", "newtab.html");
-const CONTENT_SCRIPT = path.join(__dirname, "..", "renderer", "content-script.js");
-const BV_PRELOAD     = path.join(__dirname, "..", "preload", "browserViewPreload.js");
-const SIDEBAR_WIDTH  = 220;
-const TITLEBAR_HEIGHT = 38; // matches #titlebar in CSS
-const GLANCE_MARGIN  = { top: 56, side: 90, bottom: 56 };
+const NEW_TAB_URL             = pathToFileURL(path.join(__dirname, "..", "renderer", "newtab.html")).href;
+const CONTENT_SCRIPT          = path.join(__dirname, "..", "renderer", "content-script.js");
+const BV_PRELOAD              = path.join(__dirname, "..", "preload", "browserViewPreload.js");
+const EXPANDED_SIDEBAR_WIDTH  = 230;
+const COLLAPSED_SIDEBAR_WIDTH = 58;
+const NAVBAR_HEIGHT           = 44; // Matches top-navbar in UI
+const GLANCE_MARGIN           = { top: 56, side: 90, bottom: 56 };
 
 function uid() { return crypto.randomUUID(); }
 
 class VeilCore {
   constructor(win, adblockStats, onStateChange, snapshot = null, settings = null) {
-    this.win           = win;
-    this.adblockStats  = adblockStats;
-    this.onStateChange = onStateChange;
-    this.settings      = settings;
-    this.history       = new History(app.getPath("userData"));
+    this.win               = win;
+    this.adblockStats      = adblockStats;
+    this.onStateChange     = onStateChange;
+    this.settings          = settings;
+    this.history           = new History(app.getPath("userData"));
+    this.liveViews         = new Map(); // tabId → BrowserView
+    this.focusedPane       = 0;
+    this.chromeVisible     = true;
+    this.sidebarCollapsed  = false;
+    this.overlayActive     = false;
+    this.glance            = null; // { id, url, title, view }
+    this.findActive        = false;
+    this.closedTabsHistory = [];
 
     if (snapshot && Array.isArray(snapshot.workspaces) && snapshot.workspaces.length) {
       this._restoreFromSnapshot(snapshot);
     } else {
       this._initFresh();
     }
-
-    this.liveViews     = new Map(); // tabId → BrowserView
-    this.focusedPane   = 0;
-    this.chromeVisible = true;
-    this.overlayActive = false;
-    this.glance        = null; // { id, url, title, view }
-    this.findActive    = false;
 
     if (snapshot && Array.isArray(snapshot.workspaces) && snapshot.workspaces.length) {
       this._rebuildActivePanes();
@@ -55,24 +58,33 @@ class VeilCore {
       const wsTabs = (snap.tabsByWorkspace || {})[ws.id] || [];
       this.tabOrder.set(ws.id, []);
       this.panes.set(ws.id, [null, null]);
+
       for (const t of wsTabs) {
-        if (t.url === NEW_TAB_URL || !t.url) continue;
+        // Skip any existing newtab URLs so they point to the fresh valid current path
+        if (!t.url || t.url.includes("newtab.html") || (t.title && t.title.includes("New Tab"))) continue;
+
         this.tabs.set(t.id, {
-          id:          t.id,
-          workspaceId: ws.id,
-          url:         t.url,
-          title:       t.title || t.url,
-          favicon:     t.favicon || null,
-          loading:     false,
-          zoom:        1.0,
-          canGoBack:   false,
+          id:           t.id,
+          workspaceId:  ws.id,
+          url:          t.url,
+          title:        t.title || t.url,
+          favicon:      t.favicon || null,
+          loading:      false,
+          zoom:         1.0,
+          canGoBack:    false,
           canGoForward: false,
         });
         this.tabOrder.get(ws.id).push(t.id);
       }
+
+      // If no valid persistent tabs, start with one new tab
       if (!this.tabOrder.get(ws.id).length) {
         const fresh = uid();
-        this.tabs.set(fresh, { id: fresh, workspaceId: ws.id, url: NEW_TAB_URL, title: "New Tab", favicon: null, loading: false, zoom: 1.0, canGoBack: false, canGoForward: false });
+        this.tabs.set(fresh, {
+          id: fresh, workspaceId: ws.id, url: NEW_TAB_URL,
+          title: "New Tab", favicon: null, loading: false, zoom: 1.0,
+          canGoBack: false, canGoForward: false,
+        });
         this.tabOrder.get(ws.id).push(fresh);
       }
     }
@@ -87,29 +99,105 @@ class VeilCore {
     this.panes             = new Map([[wsId, [null, null]]]);
   }
 
-  newWorkspace(name) {
-    const ws = { id: uid(), name: name || "New Workspace", color: randomAccent() };
+  // ── Workspaces ─────────────────────────────────────────────────────────────
+
+  newWorkspace(name, color) {
+    const wsId = uid();
+    const ws = {
+      id:    wsId,
+      name:  (name && name.trim()) || `Workspace ${this.workspaces.length + 1}`,
+      color: color || randomAccent(),
+    };
     this.workspaces.push(ws);
-    this.tabOrder.set(ws.id, []);
-    this.panes.set(ws.id, [null, null]);
-    this.newTab(ws.id);
-    this.switchWorkspace(ws.id);
+    this.tabOrder.set(wsId, []);
+    this.panes.set(wsId, [null, null]);
+
+    this.newTab(wsId);
+    this.switchWorkspace(wsId);
+    return ws;
+  }
+
+  deleteWorkspace(wsId) {
+    if (this.workspaces.length <= 1) return false;
+    const idx = this.workspaces.findIndex((w) => w.id === wsId);
+    if (idx === -1) return false;
+
+    // Clean up tabs in this workspace
+    const order = this.tabOrder.get(wsId) || [];
+    for (const tid of order) {
+      if (this.liveViews.has(tid)) {
+        this._destroyView(this.liveViews.get(tid));
+        this.liveViews.delete(tid);
+      }
+      this.tabs.delete(tid);
+    }
+    this.tabOrder.delete(wsId);
+    this.panes.delete(wsId);
+    this.workspaces.splice(idx, 1);
+
+    if (this.activeWorkspaceId === wsId) {
+      const fallback = this.workspaces[Math.max(0, idx - 1)] || this.workspaces[0];
+      this.activeWorkspaceId = fallback.id;
+      this._rebuildActivePanes();
+    }
+    this._relayout();
+    this._emit();
+    return true;
+  }
+
+  renameWorkspace(wsId, name, color) {
+    const ws = this.workspaces.find((w) => w.id === wsId);
+    if (!ws) return;
+    if (name && name.trim()) ws.name = name.trim();
+    if (color) ws.color = color;
+    this._emit();
   }
 
   switchWorkspace(workspaceId) {
     if (workspaceId === this.activeWorkspaceId || !this.tabOrder.has(workspaceId)) return;
-    this._teardownActivePanes();
+    this._detachActivePanes();
     this.activeWorkspaceId = workspaceId;
     this.focusedPane       = 0;
-    this._rebuildActivePanes();
+
+    // If workspace somehow has no tabs, make sure one exists
+    if (!this.tabOrder.get(workspaceId).length) {
+      this.newTab(workspaceId);
+    } else {
+      this._rebuildActivePanes();
+    }
+
     this._relayout();
     this._emit();
   }
 
+  switchWorkspaceByIndex(index) {
+    if (index >= 0 && index < this.workspaces.length) {
+      this.switchWorkspace(this.workspaces[index].id);
+    }
+  }
+
+  nextWorkspace() {
+    if (this.workspaces.length <= 1) return;
+    const curIdx = this.workspaces.findIndex((w) => w.id === this.activeWorkspaceId);
+    const nextIdx = (curIdx + 1) % this.workspaces.length;
+    this.switchWorkspace(this.workspaces[nextIdx].id);
+  }
+
+  prevWorkspace() {
+    if (this.workspaces.length <= 1) return;
+    const curIdx = this.workspaces.findIndex((w) => w.id === this.activeWorkspaceId);
+    const prevIdx = (curIdx - 1 + this.workspaces.length) % this.workspaces.length;
+    this.switchWorkspace(this.workspaces[prevIdx].id);
+  }
+
+  // ── Tabs ───────────────────────────────────────────────────────────────────
+
   newTab(workspaceId = this.activeWorkspaceId, url = NEW_TAB_URL) {
     const tabId = uid();
     this.tabs.set(tabId, {
-      id: tabId, workspaceId, url,
+      id: tabId,
+      workspaceId,
+      url,
       title:        url === NEW_TAB_URL ? "New Tab" : url,
       favicon:      null,
       loading:      false,
@@ -117,11 +205,18 @@ class VeilCore {
       canGoBack:    false,
       canGoForward: false,
     });
+
+    if (!this.tabOrder.has(workspaceId)) {
+      this.tabOrder.set(workspaceId, []);
+    }
     this.tabOrder.get(workspaceId).push(tabId);
 
     if (workspaceId === this.activeWorkspaceId) {
       this._assignToPane(this.focusedPane, tabId);
     }
+
+    // Always relayout so new BrowserView gets immediate bounds!
+    this._relayout();
     this._emit();
     return tabId;
   }
@@ -131,24 +226,37 @@ class VeilCore {
     this._assignToPane(this.focusedPane, tabId);
     this._relayout();
     this._emit();
+    return tabId;
   }
 
   closeTab(tabId) {
     const tab = this.tabs.get(tabId);
     if (!tab) return;
 
+    // Track closed tab for Ctrl+Shift+T
+    if (tab.url && !tab.url.includes("newtab.html")) {
+      this.closedTabsHistory.push({
+        url: tab.url,
+        title: tab.title,
+        workspaceId: tab.workspaceId,
+      });
+      if (this.closedTabsHistory.length > 30) {
+        this.closedTabsHistory.shift();
+      }
+    }
+
     const order = this.tabOrder.get(tab.workspaceId);
-    const idx   = order.indexOf(tabId);
+    const idx   = order ? order.indexOf(tabId) : -1;
     if (idx !== -1) order.splice(idx, 1);
 
     if (this.liveViews.has(tabId)) {
       this._destroyView(this.liveViews.get(tabId));
       this.liveViews.delete(tabId);
       const panes   = this.panes.get(tab.workspaceId);
-      const paneIdx = panes.indexOf(tabId);
+      const paneIdx = panes ? panes.indexOf(tabId) : -1;
       if (paneIdx !== -1) {
-        const fallback = order[order.length - 1] || null;
         panes[paneIdx] = null;
+        const fallback = order[idx] || order[idx - 1] || null;
         if (fallback && tab.workspaceId === this.activeWorkspaceId) {
           this._assignToPane(paneIdx, fallback);
         }
@@ -156,8 +264,52 @@ class VeilCore {
     }
 
     this.tabs.delete(tabId);
+
+    // If active workspace is now empty, immediately create a fresh tab
+    if (order && order.length === 0) {
+      this.newTab(tab.workspaceId);
+      return;
+    }
+
     this._relayout();
     this._emit();
+  }
+
+  reopenClosedTab() {
+    if (!this.closedTabsHistory.length) return;
+    const last = this.closedTabsHistory.pop();
+    const wsId = this.tabOrder.has(last.workspaceId) ? last.workspaceId : this.activeWorkspaceId;
+    this.newTab(wsId, last.url);
+  }
+
+  nextTab() {
+    const order = this.tabOrder.get(this.activeWorkspaceId);
+    if (!order || order.length <= 1) return;
+    const activeTabId = this.panes.get(this.activeWorkspaceId)[this.focusedPane];
+    const currentIdx = order.indexOf(activeTabId);
+    const nextIdx = (currentIdx + 1) % order.length;
+    this.activateTab(order[nextIdx]);
+  }
+
+  prevTab() {
+    const order = this.tabOrder.get(this.activeWorkspaceId);
+    if (!order || order.length <= 1) return;
+    const activeTabId = this.panes.get(this.activeWorkspaceId)[this.focusedPane];
+    const currentIdx = order.indexOf(activeTabId);
+    const prevIdx = (currentIdx - 1 + order.length) % order.length;
+    this.activateTab(order[prevIdx]);
+  }
+
+  switchTabByIndex(index) {
+    const order = this.tabOrder.get(this.activeWorkspaceId);
+    if (!order || !order[index]) return;
+    this.activateTab(order[index]);
+  }
+
+  switchTabToLast() {
+    const order = this.tabOrder.get(this.activeWorkspaceId);
+    if (!order || !order.length) return;
+    this.activateTab(order[order.length - 1]);
   }
 
   activateTab(tabId) {
@@ -167,6 +319,8 @@ class VeilCore {
     this._relayout();
     this._emit();
   }
+
+  // ── Navigation ─────────────────────────────────────────────────────────────
 
   navigateFocusedPane(url) {
     const tabId = this.panes.get(this.activeWorkspaceId)[this.focusedPane];
@@ -196,6 +350,17 @@ class VeilCore {
     if (view) view.webContents.reload();
   }
 
+  reloadHard() {
+    const view = this._focusedView();
+    if (view) view.webContents.reloadIgnoringCache();
+  }
+
+  goHome() {
+    this.navigateFocusedPane(NEW_TAB_URL);
+  }
+
+  // ── Find In Page ───────────────────────────────────────────────────────────
+
   findInPage(text, forward = true) {
     const view = this._focusedView();
     if (!view) return;
@@ -220,6 +385,8 @@ class VeilCore {
     this.findActive = false;
   }
 
+  // ── Zoom ───────────────────────────────────────────────────────────────────
+
   setZoom(factor) {
     const tabId = this.panes.get(this.activeWorkspaceId)[this.focusedPane];
     if (!tabId) return;
@@ -238,6 +405,8 @@ class VeilCore {
     if (!tabId) return 1.0;
     return (this.tabs.get(tabId) || {}).zoom || 1.0;
   }
+
+  // ── Split View ─────────────────────────────────────────────────────────────
 
   toggleSplit() {
     const panes          = this.panes.get(this.activeWorkspaceId);
@@ -271,6 +440,8 @@ class VeilCore {
     this.focusedPane = paneIndex;
     this._emit();
   }
+
+  // ── Glance ─────────────────────────────────────────────────────────────────
 
   openGlance(url) {
     if (this.glance) this.closeGlance();
@@ -313,7 +484,11 @@ class VeilCore {
     this.glance = null;
 
     const tabId = uid();
-    this.tabs.set(tabId, { id: tabId, workspaceId: this.activeWorkspaceId, url, title: url, favicon: null, loading: false, zoom: 1.0, canGoBack: false, canGoForward: false });
+    this.tabs.set(tabId, {
+      id: tabId, workspaceId: this.activeWorkspaceId, url,
+      title: url, favicon: null, loading: false, zoom: 1.0,
+      canGoBack: false, canGoForward: false,
+    });
     this.tabOrder.get(this.activeWorkspaceId).push(tabId);
 
     const existing = this.panes.get(this.activeWorkspaceId)[this.focusedPane];
@@ -328,8 +503,16 @@ class VeilCore {
     this._emit();
   }
 
+  // ── Chrome & Layout Toggles ────────────────────────────────────────────────
+
   toggleChrome() {
     this.chromeVisible = !this.chromeVisible;
+    this._relayout();
+    this._emit();
+  }
+
+  toggleSidebarCollapse() {
+    this.sidebarCollapsed = !this.sidebarCollapsed;
     this._relayout();
     this._emit();
   }
@@ -338,6 +521,8 @@ class VeilCore {
     this.overlayActive = active;
     this._relayout();
   }
+
+  // ── Internal Helpers ───────────────────────────────────────────────────────
 
   _focusedView() {
     const tabId = this.panes.get(this.activeWorkspaceId)[this.focusedPane];
@@ -351,9 +536,11 @@ class VeilCore {
 
     const existingHere = panes[paneIndex];
     if (existingHere === tabId) return;
+
     if (existingHere && this.liveViews.has(existingHere) && !this._tabUsedElsewhere(existingHere, paneIndex)) {
-      this._destroyView(this.liveViews.get(existingHere));
-      this.liveViews.delete(existingHere);
+      // Detach from window to keep alive without unnecessary destruction
+      const oldView = this.liveViews.get(existingHere);
+      try { this.win.removeBrowserView(oldView); } catch (_) {}
     }
 
     let view = this.liveViews.get(tabId);
@@ -392,7 +579,9 @@ class VeilCore {
         tab.url          = url;
         tab.canGoBack    = view.webContents.navigationHistory.canGoBack();
         tab.canGoForward = view.webContents.navigationHistory.canGoForward();
-        this.history.add(url, tab.title);
+        if (!url.includes("newtab.html")) {
+          this.history.add(url, tab.title);
+        }
         this._emit();
       });
       view.webContents.on("did-navigate-in-page", (_e, url) => {
@@ -402,7 +591,6 @@ class VeilCore {
         this._emit();
       });
       view.webContents.on("found-in-page", (_e, result) => {
-        // Forward find results to renderer
         if (this.win && !this.win.isDestroyed()) {
           this.win.webContents.send("veil:find-result", {
             activeMatchOrdinal: result.activeMatchOrdinal,
@@ -411,20 +599,26 @@ class VeilCore {
         }
       });
       view.webContents.on("focus", () => {
-        const panes = this.panes.get(this.activeWorkspaceId);
-        const idx   = panes.findIndex((t) => t && this.liveViews.get(t) === view);
+        const curPanes = this.panes.get(this.activeWorkspaceId);
+        if (!curPanes) return;
+        const idx = curPanes.findIndex((t) => t && this.liveViews.get(t) === view);
         if (idx !== -1 && idx !== this.focusedPane) this.setFocusedPane(idx);
       });
 
       this.liveViews.set(tabId, view);
-      this.win.addBrowserView(view);
     }
+
+    try {
+      this.win.addBrowserView(view);
+    } catch (_) {}
+
     panes[paneIndex] = tabId;
   }
 
   _tabUsedElsewhere(tabId, excludingPaneIdx) {
-    return this.panes.get(this.activeWorkspaceId)
-      .some((t, i) => t === tabId && i !== excludingPaneIdx);
+    const curPanes = this.panes.get(this.activeWorkspaceId);
+    if (!curPanes) return false;
+    return curPanes.some((t, i) => t === tabId && i !== excludingPaneIdx);
   }
 
   _isLive(tabId) { return this.liveViews.has(tabId); }
@@ -456,12 +650,15 @@ class VeilCore {
     });
   }
 
-  _teardownActivePanes() {
+  _detachActivePanes() {
     const panes = this.panes.get(this.activeWorkspaceId);
+    if (!panes) return;
     for (const tabId of panes) {
       if (tabId && this.liveViews.has(tabId)) {
-        this._destroyView(this.liveViews.get(tabId));
-        this.liveViews.delete(tabId);
+        const view = this.liveViews.get(tabId);
+        try {
+          this.win.removeBrowserView(view);
+        } catch (_) {}
       }
     }
   }
@@ -469,6 +666,7 @@ class VeilCore {
   _rebuildActivePanes() {
     const panes   = this.panes.get(this.activeWorkspaceId);
     const order   = this.tabOrder.get(this.activeWorkspaceId);
+    if (!panes || !order) return;
     const targets = [panes[0], panes[1]];
     if (!targets[0] && order.length) targets[0] = order[0];
 
@@ -493,23 +691,30 @@ class VeilCore {
 
     if (this.overlayActive) {
       for (const view of this.liveViews.values()) {
-        view.setBounds({ x: 0, y: 0, width: 0, height: 0 });
+        try { view.setBounds({ x: 0, y: 0, width: 0, height: 0 }); } catch (_) {}
       }
-      if (this.glance) this.glance.view.setBounds({ x: 0, y: 0, width: 0, height: 0 });
+      if (this.glance) {
+        try { this.glance.view.setBounds({ x: 0, y: 0, width: 0, height: 0 }); } catch (_) {}
+      }
       return;
     }
 
-    const titlebarH    = this.chromeVisible ? TITLEBAR_HEIGHT : 0;
-    const sidebar      = this.chromeVisible ? SIDEBAR_WIDTH : 0;
-    const contentX     = sidebar;
-    const contentY     = 0; // BrowserViews live under the HTML overlay
-    const contentWidth = Math.max(0, winWidth - sidebar);
+    const titlebarH    = this.chromeVisible ? NAVBAR_HEIGHT : 0;
+    const sidebarWidth = this.chromeVisible
+      ? (this.sidebarCollapsed
+          ? COLLAPSED_SIDEBAR_WIDTH
+          : (this.settings ? this.settings.get("sidebarWidth") || EXPANDED_SIDEBAR_WIDTH : EXPANDED_SIDEBAR_WIDTH))
+      : 0;
+
+    const contentX      = sidebarWidth;
+    const contentY      = titlebarH;
+    const contentWidth  = Math.max(0, winWidth - sidebarWidth);
     const contentHeight = Math.max(0, winHeight - contentY);
 
-    const panes          = this.panes.get(this.activeWorkspaceId);
-    const activePanes    = panes.filter(Boolean).length || 1;
-    const gap            = 6;
-    const paneWidth      = activePanes === 2
+    const panes       = this.panes.get(this.activeWorkspaceId) || [null, null];
+    const activePanes = panes.filter(Boolean).length || 1;
+    const gap         = 6;
+    const paneWidth   = activePanes === 2
       ? Math.floor((contentWidth - gap) / 2)
       : contentWidth;
 
@@ -518,24 +723,30 @@ class VeilCore {
       if (!tabId) continue;
       const view = this.liveViews.get(tabId);
       if (!view) continue;
-      view.setBounds({ x, y: contentY, width: paneWidth, height: contentHeight });
+      try {
+        view.setBounds({ x, y: contentY, width: paneWidth, height: contentHeight });
+      } catch (_) {}
       x += paneWidth + gap;
     }
 
     if (this.glance) {
       const gw = winWidth  - GLANCE_MARGIN.side * 2;
       const gh = winHeight - GLANCE_MARGIN.top - GLANCE_MARGIN.bottom;
-      this.glance.view.setBounds({
-        x:      Math.floor((winWidth - gw) / 2),
-        y:      GLANCE_MARGIN.top,
-        width:  Math.max(200, gw),
-        height: Math.max(200, gh),
-      });
-      this.win.setTopBrowserView(this.glance.view);
+      try {
+        this.glance.view.setBounds({
+          x:      Math.floor((winWidth - gw) / 2),
+          y:      GLANCE_MARGIN.top,
+          width:  Math.max(200, gw),
+          height: Math.max(200, gh),
+        });
+        this.win.setTopBrowserView(this.glance.view);
+      } catch (_) {}
     }
   }
 
-  _emit() { this.onStateChange(this.getPublicState()); }
+  _emit() {
+    this.onStateChange(this.getPublicState());
+  }
 
   getPublicState() {
     const workspaceTabs = {};
@@ -556,41 +767,44 @@ class VeilCore {
       });
     }
 
-    // Navigation state for the focused pane's tab
-    const focusedTabId = this.panes.get(this.activeWorkspaceId)[this.focusedPane];
+    const panes        = this.panes.get(this.activeWorkspaceId) || [null, null];
+    const focusedTabId = panes[this.focusedPane];
     const focusedTab   = focusedTabId ? this.tabs.get(focusedTabId) : null;
 
     return {
       workspaces:        this.workspaces,
       activeWorkspaceId: this.activeWorkspaceId,
       tabsByWorkspace:   workspaceTabs,
-      panes:             this.panes.get(this.activeWorkspaceId),
+      panes:             panes,
       focusedPane:       this.focusedPane,
       chromeVisible:     this.chromeVisible,
+      sidebarCollapsed:  this.sidebarCollapsed,
+      closedTabsCount:   this.closedTabsHistory.length,
       glance: this.glance
         ? { id: this.glance.id, url: this.glance.url, title: this.glance.title }
         : null,
       adblock: { blocked: this.adblockStats.blocked },
-      // Focused pane navigation state
-      currentUrl:   focusedTab ? focusedTab.url   : "",
-      canGoBack:    focusedTab ? !!focusedTab.canGoBack    : false,
+      currentUrl:   focusedTab ? focusedTab.url : "",
+      currentTitle: focusedTab ? focusedTab.title : "",
+      canGoBack:    focusedTab ? !!focusedTab.canGoBack : false,
       canGoForward: focusedTab ? !!focusedTab.canGoForward : false,
-      zoom:         focusedTab ? (focusedTab.zoom || 1.0)  : 1.0,
+      zoom:         focusedTab ? (focusedTab.zoom || 1.0) : 1.0,
     };
   }
 }
 
 function normalizeUrl(input) {
-  const trimmed = input.trim();
+  const trimmed = (input || "").trim();
+  if (!trimmed) return NEW_TAB_URL;
   if (/^[a-z]+:\/\//i.test(trimmed)) return trimmed;
-  if (/^localhost(:\d+)?/.test(trimmed) || /\.[a-z]{2,}(\/|$)/i.test(trimmed)) {
+  if (/^localhost(:\d+)?/.test(trimmed) || /^[a-z0-9-]+(\.[a-z0-9-]+)+(\/.*)?$/i.test(trimmed)) {
     return "https://" + trimmed;
   }
   return "https://www.google.com/search?q=" + encodeURIComponent(trimmed);
 }
 
 function randomAccent() {
-  const palette = ["#a78bfa", "#f4a261", "#818cf8", "#34d399", "#f472b6"];
+  const palette = ["#a78bfa", "#f4a261", "#818cf8", "#34d399", "#f472b6", "#38bdf8", "#fbbf24"];
   return palette[Math.floor(Math.random() * palette.length)];
 }
 

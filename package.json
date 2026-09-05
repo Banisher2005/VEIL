@@ -5,7 +5,7 @@
   "main": "src/main/main.js",
   "private": true,
   "scripts": {
-    "start": "electron ."
+    "start": "electron . --no-sandbox"
   },
   "author": "Banisher2005",
   "license": "MIT",
